@@ -75,6 +75,7 @@
     render();
     return saved;
   }
+  async function reloadAll() { try { D = { todo: [], wish: [], pkgs: [], events: [], work: [], wsec: [], status: {}, ...(await api("all")) }; render(); } catch (e) {} }
   async function remove(col, id) {
     await api(`c/${col}/${id}`, { method: "DELETE" });
     D[col] = D[col].filter((x) => x.id !== id);
@@ -416,11 +417,13 @@
     const row = (t) => `<div class="item ${t.done ? "done" : ""}">
       <button class="chk ${t.done ? "on" : ""}" data-act="todo-toggle" data-id="${t.id}">${t.done ? "✓" : ""}</button>
       <div class="grow" data-act="todo-edit" data-id="${t.id}" style="cursor:pointer"><div class="t">${esc(t.text)}</div>
-      ${t.due ? `<div class="sub" style="color:${!t.done && t.due < today ? "var(--bad)" : !t.done && t.due === today ? "var(--warn)" : ""}">${t.due === today ? "Today" : fmtDay(t.due)}</div>` : ""}</div></div>`;
+      ${t.due || t.src === "home" ? `<div class="sub">${t.due ? `<span style="color:${!t.done && t.due < today ? "var(--bad)" : !t.done && t.due === today ? "var(--warn)" : ""}">${t.due === today ? "Today" : fmtDay(t.due)}</span>` : ""}${t.src === "home" && t.repeat ? `${t.due ? " · " : ""}Every ${t.repeat === "weekly" ? "week" : t.repeat === "daily" ? "day" : t.repeat === "monthly" ? "month" : esc(t.repeat)}` : ""}${t.src === "home" && t.by === "lindsey" ? `${t.due || t.repeat ? " · " : ""}From Lindsey` : ""}</div>` : ""}</div></div>`;
+    const homeO = open.filter((t) => t.src === "home"), mineO = open.filter((t) => t.src !== "home");
     return top("To-Do") + `
       <form class="card" data-form="todo-add"><div class="row"><input name="text" placeholder="Add a to-do…" class="grow" required>
       <button class="btn">Add</button></div><label class="duefield"><span>Due date</span><input name="due" type="date"></label></form>
-      ${open.length ? `<div class="list">${open.map(row).join("")}</div>` : `<div class="empty">All clear.</div>`}
+      ${homeO.length ? `<h3 class="todohd">Home <span>shared with Lindsey</span></h3><div class="list">${homeO.map(row).join("")}</div>` : ""}
+      ${mineO.length ? `${homeO.length ? `<h3 class="todohd">Mine</h3>` : ""}<div class="list">${mineO.map(row).join("")}</div>` : homeO.length ? "" : `<div class="empty">All clear.</div>`}
       ${done.length ? `<h3><button class="icon" data-act="todo-showdone" style="font-size:13px;color:var(--mute)">${ui.todoShowDone ? "▾" : "▸"} Done (${done.length})</button></h3>${ui.todoShowDone ? `<div class="list">${done.map(row).join("")}</div>` : ""}` : ""}`;
   }
 
@@ -1648,11 +1651,11 @@
         case "g-mic": listen(); break;
         case "g-voice": VOICE.on = !VOICE.on; store.set("life.voice", VOICE.on ? "on" : "off"); if (!VOICE.on) stopSpeaking(); openGerald(); break;
         case "gerald-talk": e.preventDefault(); e.stopPropagation(); openGerald(); listen(); break;
-        case "todo-toggle": { const t = find("todo"); await save("todo", { ...t, done: !t.done }); break; }
+        case "todo-toggle": { const t = find("todo"); t.done = !t.done; render(); await save("todo", { ...t }); if (t.src === "home") await reloadAll(); break; }
         case "todo-showdone": ui.todoShowDone = !ui.todoShowDone; render(); break;
         case "todo-edit": {
           const t = find("todo");
-          sheet(`<h2>Edit to-do</h2><form data-form="todo-save" data-id="${t.id}"><label>To-do</label><input name="text" value="${esc(t.text)}" required>
+          sheet(`<h2>Edit to-do</h2>${t.src === "home" ? `<p class="sub" style="margin:-4px 0 10px">Household chore — changes show in Lindsey's app too.</p>` : ""}<form data-form="todo-save" data-id="${t.id}"><label>To-do</label><input name="text" value="${esc(t.text)}" required>
             <label>Due</label><input name="due" type="date" value="${esc(t.due)}"><label>Notes</label><textarea name="notes">${esc(t.notes)}</textarea>
             <div class="actions"><button type="button" class="btn danger" data-act="todo-del" data-id="${t.id}">Delete</button><span class="sp"></span>
             <button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn">Save</button></div></form>`);

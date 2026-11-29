@@ -6,6 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { cleanEvent, agendaLines } from "../lib/calendar.mjs";
 import { store, json, clip, num, newId, readPrefix, signedIn } from "../lib/common.mjs";
 import { trimData, moneyData } from "../lib/feeds.mjs";
+import { homeTodos, homeSave, isHome } from "../lib/home.mjs";
 import { guessCarrier, clean, checkPackages, parcelReady } from "../lib/parcel.mjs";
 
 const MODEL = "claude-sonnet-5-5";
@@ -24,7 +25,7 @@ function factSheet({ todo, wish, pkgs, trim, money, gv, pw, events, work = [], w
   out.push("");
   const open = todo.filter((t) => !t.done).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
   out.push(`## To-do (${open.length} open)`);
-  open.forEach((t) => out.push(`- [id ${t.id}] ${t.text}${t.due ? ` (due ${t.due})` : ""}${t.notes ? ` — ${t.notes}` : ""}`));
+  open.forEach((t) => out.push(`- [id ${t.id}] ${t.text}${t.src === "home" ? " [household chore, shared with Lindsey" + (t.repeat ? ", repeats " + t.repeat : "") + "]" : ""}${t.due ? ` (due ${t.due})` : ""}${t.notes ? ` — ${t.notes}` : ""}`));
   const done = todo.filter((t) => t.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 10);
   if (done.length) out.push(`Recently done: ${done.map((t) => t.text).join("; ")}`);
 
@@ -128,6 +129,7 @@ async function runTool(s, name, a) {
     await s.setJSON(k, { ...doc, done: true, doneAt: Date.now() }); return `Marked done: ${doc.text}`;
   }
   if (name === "complete_todo") {
+    if (isHome(a.id)) { const t = await homeSave(a.id, { done: true }); return `Marked done in the household app too: ${t.text}`; }
     const doc = await s.get("todo/" + clip(a.id, 40), { type: "json" });
     if (!doc) return "No to-do with that id.";
     await s.setJSON("todo/" + a.id, { ...doc, done: true, doneAt: Date.now() });
@@ -167,7 +169,7 @@ export default async (req) => {
   const s = store();
   const gvRead = async () => { const o = {}; for (const c of ["firearms", "nfa", "mags", "spares", "gear"]) o[c] = await readPrefix(s, `gv/${c}/`); return o; };
   const [todo, wish, pkgs, trim, money, gv, events, work, wsec] = await Promise.all([
-    readPrefix(s, "todo/"), readPrefix(s, "wish/"), readPrefix(s, "pkgs/"),
+    Promise.all([readPrefix(s, "todo/"), homeTodos()]).then(([a, b]) => [...a, ...b]), readPrefix(s, "wish/"), readPrefix(s, "pkgs/"),
     trimData().catch((e) => ({ ready: false, why: e.message })), moneyData(s, 400).catch((e) => ({ ready: false, why: e.message })),
     gvRead().catch(() => null),
     readPrefix(s, "events/").catch(() => []),

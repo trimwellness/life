@@ -6,6 +6,7 @@ import { vault } from "../lib/vault.mjs";
 import { gunvault } from "../lib/gunvault.mjs";
 import { cleanEvent } from "../lib/calendar.mjs";
 import { passwords } from "../lib/passwords.mjs";
+import { homeTodos, homeSave, homeDelete, isHome } from "../lib/home.mjs";
 import { parcelReady, checkPackages, guessCarrier, clean } from "../lib/parcel.mjs";
 
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
@@ -62,7 +63,9 @@ export default async (req) => {
     if (parts[0] === "all" && m === "GET") {
       await clearGuns(s);
       const out = {};
+      const hp = homeTodos();
       for (const c of COLS) out[c] = await readPrefix(s, c + "/");
+      out.todo = [...out.todo, ...(await hp)];
       out.status = { parcel: parcelReady(), push: pushReady(), finance: !!env("FINANCE_PIN"), trim: !!env("LIFE_FEED_KEY"), photos: true };
       return json(out);
     }
@@ -79,6 +82,10 @@ export default async (req) => {
         return json({ id, ...saved });
       }
       const id = parts[2];
+      if (col === "todo" && isHome(id)) {
+        if (m === "PUT") return json(await homeSave(id, await req.json().catch(() => ({}))));
+        if (m === "DELETE") { await homeDelete(id); return json({ ok: true }); }
+      }
       if (!ID_RE.test(id || "")) return json({ error: "bad id" }, 400);
       const key = `${col}/${id}`;
       if (m === "PUT") {
