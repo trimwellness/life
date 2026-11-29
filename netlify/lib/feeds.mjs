@@ -52,7 +52,7 @@ export async function moneyData(s, txLimit = 60, opts = {}) {
     const accounts = A.map((a) => ({ id: a.id, name: a.name || a.officialName || "Account", institution: a.institution || "", mask: a.mask || "",
       type: a.type === "depository" || a.type === "credit" ? a.type : "other", subtype: a.subtype || "", balance: bal(a), limit: a.limit ?? null }));
     const transactions = (d.transactions || []).slice().sort((x, y) => String(y.date).localeCompare(String(x.date))).slice(0, txLimit)
-      .map((t) => ({ name: t.name, date: t.date, amount: t.amount, pending: !!t.pending, account: acct[t.accountId] ? `${acct[t.accountId].name}${acct[t.accountId].mask ? " ··" + acct[t.accountId].mask : ""}` : "" }));
+      .map((t) => ({ name: t.name, date: t.date, amount: t.amount, pending: !!t.pending, accountId: t.accountId || null, account: acct[t.accountId] ? `${acct[t.accountId].name}${acct[t.accountId].mask ? " ··" + acct[t.accountId].mask : ""}` : "" }));
     const sum = (f) => A.filter(f).reduce((t, a) => t + (+bal(a) || 0), 0);
     const ss = synced || (await s.get("meta/fin-sync", { type: "json" })) || {};
     return ({ ready: true, lastSync: d.lastSync || null, syncErrors: ss.errors || [], syncFailed: synced ? !synced.ok : false, cash: sum((a) => a.type === "depository"), credit: sum((a) => a.type === "credit"), accounts, transactions });

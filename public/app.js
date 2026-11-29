@@ -8,7 +8,17 @@
   let token = store.get("life.token");
   let D = { todo: [], wish: [], pkgs: [], events: [], work: [], wsec: [], status: {} };
   let trim = null, money = null;
-  const ui = { open: {}, todoShowDone: false, wishShowGot: false, pkgShowOld: false, inTab: "personal" };
+  const ui = { open: {}, todoShowDone: false, wishShowGot: false, pkgShowOld: false, inTab: "personal", moneyEdit: false };
+  // Money: accounts Jeff chose to hide (kept on this device). Hidden accounts drop out of totals and transactions.
+  let hiddenAccts = new Set((() => { try { return JSON.parse(store.get("life.hiddenAccts") || "[]"); } catch (_) { return []; } })());
+  const saveHidden = () => store.set("life.hiddenAccts", hiddenAccts.size ? JSON.stringify([...hiddenAccts]) : null);
+  function moneyView() {
+    const all = money?.accounts || [], shown = all.filter((a) => !hiddenAccts.has(a.id));
+    const sum = (t) => shown.filter((a) => a.type === t).reduce((x, a) => x + (+a.balance || 0), 0);
+    const hid = new Set(all.filter((a) => hiddenAccts.has(a.id)).map((a) => a.id));
+    return { all, shown, cash: hid.size ? sum("depository") : money?.cash ?? 0, credit: hid.size ? sum("credit") : money?.credit ?? 0,
+      transactions: (money?.transactions || []).filter((t) => !t.accountId || !hid.has(t.accountId)) };
+  }
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const usd = (n, cents = true) => "$" + (+n || 0).toLocaleString("en-US", { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 });
@@ -283,10 +293,10 @@
     const n = (v, fmt) => `<span data-count="${+v || 0}"${fmt ? ` data-fmt="${fmt}"` : ""}>${fmt === "usd" ? usd(v, false) : v}</span>`;
 
     // Portfolio
-    const accts = money?.accounts || [];
+    const mv = moneyView(), accts = mv.shown;
     const portfolio = money?.ready
-      ? `<div class="lbl">Liquid cash</div><div class="hero-num">${n(money.cash ?? 0, "usd")}</div>
-         <div class="cols"><div><div class="lbl">Credit owed</div><div class="v">${usd(money.credit ?? 0, false)}</div></div>
+      ? `<div class="lbl">Liquid cash</div><div class="hero-num">${n(mv.cash, "usd")}</div>
+         <div class="cols"><div><div class="lbl">Credit owed</div><div class="v">${usd(mv.credit, false)}</div></div>
          <div><div class="lbl">Accounts</div><div class="v">${accts.length}</div></div>
          <div><div class="lbl">Synced</div><div class="v">${money.lastSync ? ago(Date.parse(money.lastSync)) : "—"}</div></div></div>`
       : `<div class="lbl">Liquid cash</div><div class="quiet">${esc(money?.why || "Loading…")}</div>`;
@@ -313,7 +323,7 @@
     const gvt = gvTotals();
     const tdiff = trim?.ready ? trim.wtd.sales - trim.lastWeekToDate.sales : 0;
     const tk = [];
-    if (money?.ready) { tk.push(["money", "Cash", usd(money.cash ?? 0, false)]); tk.push(["money", "Credit", usd(money.credit ?? 0, false)]); }
+    if (money?.ready) { tk.push(["money", "Cash", usd(mv.cash, false)]); tk.push(["money", "Credit", usd(mv.credit, false)]); }
     if (trim?.ready) { tk.push(["trim", "Trim today", usd(trim.daily.sales, false)]); tk.push(["trim", "Trim week", `${usd(trim.wtd.sales, false)} <b class="${tdiff >= 0 ? "up" : "down"}">${tdiff >= 0 ? "▲" : "▼"} ${k(Math.abs(tdiff))}</b>`]); tk.push(["trim", "Trim month", usd(trim.mtd.sales, false)]); tk.push(["trim", "Trim YTD", usd(trim.ytd.sales, false)]); }
     if (gvt) tk.push(["guns", "Vault", usd(gvt.all, false)]);
     if (active.length + trimIn) tk.push(["pkgs", "Incoming", `${active.length + trimIn}${ofd ? ` · ${ofd} today` : ""}`]);
@@ -629,15 +639,18 @@
     const head = top("Money", `<button class="btn ghost sm" data-act="money-refresh">${money?.syncing ? "Syncing…" : "Sync banks"}</button>`);
     if (!money || (money.syncing && !money.ready)) return head + `<div class="empty">${money?.syncing ? "Syncing with your banks…" : "Loading…"}</div>`;
     if (!money.ready) return head + `<div class="card"><div style="font-weight:600">Bank + Venmo</div><div class="sub">${esc(money.why)}. Balances and transactions will come straight from Blumenfeld Finance’s Plaid connections.</div></div>`;
-    const accts = money.accounts || [];
+    const mv = moneyView(), edit = ui.moneyEdit, accts = edit ? mv.all : mv.shown, nHid = mv.all.length - mv.shown.length;
     const grp = (t) => accts.filter((a) => a.type === t);
-    const acct = (a) => `<div class="item"><div class="grow"><div class="t">${esc(a.name)}</div><div class="sub">${esc(a.institution || "")}${a.mask ? " ··" + esc(a.mask) : ""}</div></div><div class="money" style="font-weight:600">${usd(a.balance)}</div></div>`;
-    const tx = (money.transactions || []).slice(0, 40);
-    return head + `<div class="stats" style="margin-top:12px"><div class="stat"><div class="k">Cash</div><div class="v money">${usd(money.cash ?? 0)}</div></div>
-      <div class="stat"><div class="k">Credit owed</div><div class="v money">${usd(money.credit ?? 0)}</div></div></div>
+    const acct = (a) => { const off = hiddenAccts.has(a.id);
+      return `<div class="item"${off ? ' style="opacity:.45"' : ""}><div class="grow"><div class="t">${esc(a.name)}</div><div class="sub">${esc(a.institution || "")}${a.mask ? " ··" + esc(a.mask) : ""}${off ? " · hidden" : ""}</div></div><div class="money" style="font-weight:600">${usd(a.balance)}</div>${edit ? `<button class="btn ${off ? "" : "ghost "}sm" data-act="acct-hide" data-id="${esc(a.id)}">${off ? "Show" : "Hide"}</button>` : ""}</div>`; };
+    const tx = mv.transactions.slice(0, 40);
+    const editBar = mv.all.length ? `<div class="row" style="margin-top:14px"><div class="sub grow">${edit ? "Tap Hide or Show for each account. Hidden accounts are left out of your totals." : nHid ? `${nHid} account${nHid === 1 ? "" : "s"} hidden` : ""}</div><button class="btn ${edit ? "" : "ghost "}sm" data-act="money-edit">${edit ? "Done" : "Show / hide accounts"}</button></div>` : "";
+    return head + `<div class="stats" style="margin-top:12px"><div class="stat"><div class="k">Cash</div><div class="v money">${usd(mv.cash)}</div></div>
+      <div class="stat"><div class="k">Credit owed</div><div class="v money">${usd(mv.credit)}</div></div></div>
       ${money.lastSync ? `<div class="sub" style="margin-top:6px">Banks last synced ${ago(Date.parse(money.lastSync))} · syncs automatically every 2 hours</div>` : ""}
       ${(money.syncErrors || []).length ? `<div class="card" style="margin-top:10px;border-color:rgba(255,122,107,.5)"><b style="color:#ff9585">Needs attention</b>${money.syncErrors.map((x) => `<div class="sub" style="margin-top:4px">${esc(x.bank)}: ${esc(x.error)}</div>`).join("")}<div class="sub" style="margin-top:6px">Open Blumenfeld Finance and reconnect that bank.</div></div>` : ""}
       ${["depository", "credit", "other"].map((t) => grp(t).length ? `<h3>${{ depository: "Bank & Venmo", credit: "Credit cards", other: "Other" }[t]}</h3><div class="list">${grp(t).map(acct).join("")}</div>` : "").join("")}
+      ${editBar}
       ${tx.length ? `<h3>Recent</h3><div class="list">${tx.map((x) => `<div class="item"><div class="grow"><div class="t">${esc(x.name)}</div><div class="sub">${esc(x.date)}${x.pending ? " · pending" : ""} · ${esc(x.account || "")}</div></div><div class="money" style="color:${x.amount < 0 ? "var(--good)" : "var(--text)"}">${x.amount < 0 ? "+" : "−"}${usd(Math.abs(x.amount))}</div></div>`).join("")}</div>` : ""}`;
   }
 
@@ -1670,6 +1683,8 @@
         case "pkg-open": ui.open[id] = !ui.open[id]; render(); break;
         case "po-open": ui.open["po" + id] = !ui.open["po" + id]; render(); break;
         case "in-tab": ui.inTab = id; render(); break;
+        case "money-edit": ui.moneyEdit = !ui.moneyEdit; render(); break;
+        case "acct-hide": hiddenAccts.has(id) ? hiddenAccts.delete(id) : hiddenAccts.add(id); saveHidden(); render(); break;
         case "trim-refresh": trim = null; render(); loadTrim(); break;
         case "money-refresh": { if (money?.syncing) break; money = { ...(money || {}), syncing: true }; render();
           try { money = await api("money?sync=1"); toast(money.syncFailed ? "Bank sync didn’t finish — showing last data" : money.syncErrors?.length ? `${money.syncErrors.length} bank(s) need attention` : "Banks synced"); } catch (_) { money = { ready: false, why: "Couldn’t load" }; } render(); break; }
