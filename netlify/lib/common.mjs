@@ -2,7 +2,7 @@
 import { getStore } from "@netlify/blobs";
 
 export const store = () => getStore({ name: "life", consistency: "strong" });
-export const COLS = ["todo", "wish", "pkgs", "events", "work", "wsec"];
+export const COLS = ["pkgs", "work", "wsec"];
 export const env = (k) => (Netlify.env.get(k) || "").trim();
 
 export const json = (body, status = 200) =>
@@ -18,9 +18,9 @@ export async function readPrefix(s, prefix) {
   return out.filter((x) => x.data).map((x) => ({ id: x.id, ...x.data }));
 }
 
-// ---- Sign-in: no PIN. Opening the private link (/#k=LIFE_LINK_KEY) once signs that device in for good.
+// ---- Sign-in: the PIN (LIFE_PIN) signs a device in; the token keeps it signed in.
 const enc = new TextEncoder();
-const secret = () => env("LIFE_SECRET") || "life:" + env("LIFE_LINK_KEY");
+const secret = () => env("LIFE_SECRET") || "life:" + env("LIFE_PIN");
 const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 export async function sign(msg) {
   const key = await crypto.subtle.importKey("raw", enc.encode(secret()), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -38,7 +38,7 @@ export async function makeToken() {
   return `${exp}.${await sign("life." + exp)}`;
 }
 export async function signedIn(req) {
-  if (!env("LIFE_LINK_KEY")) return false;
+  if (!env("LIFE_PIN")) return false;
   const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   const [exp, sig] = t.split(".");
   if (!exp || !sig || +exp < Date.now()) return false;

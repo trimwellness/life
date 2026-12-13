@@ -1,16 +1,5 @@
-// Live data from the other apps: Trim Wellness (twtracker /life-feed) and Blumenfeld Finance (Plaid).
+// Live data from Blumenfeld Finance (Plaid).
 import { env } from "./common.mjs";
-
-// Trim Wellness totals come from twtracker's read-only /life-feed.
-export async function trimData() {
-  const url = env("TRIM_FEED_URL") || "https://twtracker.netlify.app/life-feed", key = env("LIFE_FEED_KEY");
-  if (!key) return ({ ready: false, why: "LIFE_FEED_KEY isn’t set" });
-  const r = await fetch(url, { headers: { "x-life-key": key } }).catch(() => null);
-  if (!r) return ({ ready: false, why: "twtracker couldn’t be reached" });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) return ({ ready: false, why: d.error || `twtracker said ${r.status}` });
-  return ({ ready: true, ...d });
-}
 
 // Bank + Venmo come from Blumenfeld Finance (Plaid lives there). Life signs in to that app as Jeff with his own
 // finance PIN (FINANCE_PIN) and reads the same account data his finance screens show, so his privacy settings apply.

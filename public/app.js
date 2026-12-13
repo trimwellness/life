@@ -1,4 +1,4 @@
-// Life — Jeff's master app. One page; sections open from the home tiles (#todo, #wish, #trim, #pkgs (Incoming), #money, #photos, #guns).
+// Life — Jeff's master app: To-Do (#todo), Money (#money), Tracking (#pkgs), Passwords (#keys), Documents (#docs).
 (() => {
   const $app = document.getElementById("app");
   const store = {
@@ -6,9 +6,9 @@
     set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (_) {} },
   };
   let token = store.get("life.token");
-  let D = { todo: [], wish: [], pkgs: [], events: [], work: [], wsec: [], status: {} };
-  let trim = null, money = null;
-  const ui = { open: {}, todoShowDone: false, wishShowGot: false, pkgShowOld: false, inTab: "personal", moneyEdit: false };
+  let D = { pkgs: [], work: [], wsec: [], status: {} };
+  let money = null;
+  const ui = { open: {}, pkgShowOld: false, moneyEdit: false };
   // Money: accounts Jeff chose to hide (kept on this device). Hidden accounts drop out of totals and transactions.
   let hiddenAccts = new Set((() => { try { return JSON.parse(store.get("life.hiddenAccts") || "[]"); } catch (_) { return []; } })());
   const saveHidden = () => store.set("life.hiddenAccts", hiddenAccts.size ? JSON.stringify([...hiddenAccts]) : null);
@@ -45,36 +45,32 @@
     return d;
   }
 
-  // ---------- Sign in: no PIN. The private link (…/#k=KEY) signs this device in once, for good. ----------
+  // ---------- Sign in: 4-digit PIN. The device stays signed in after that. ----------
   function renderLogin(err = "") {
-    $app.innerHTML = `<div class="login"><h1>Life</h1><div class="sub">Paste your private link once and this device stays signed in.</div>
-      <form id="lf"><input id="lk" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste private link" style="letter-spacing:0;font-size:16px;text-align:left">
-      <div class="err">${esc(err)}</div><button class="btn" style="width:100%">Sign in</button></form></div>`;
-    document.getElementById("lf").onsubmit = async (e) => {
-      e.preventDefault();
-      const raw = document.getElementById("lk").value.trim(), m = raw.match(/k=([^&\s]+)/);
-      try {
-        const d = await api("login", { method: "POST", body: { key: decodeURIComponent(m ? m[1] : raw) } });
-        token = d.token; store.set("life.token", token); boot();
-      } catch (x) { if (x.message !== "signin") renderLogin(x.message); }
+    document.querySelector("nav.tabs")?.remove();
+    let pin = "";
+    $app.innerHTML = `<div class="login"><h1>Life</h1><div class="sub">Enter your PIN</div>
+      <div class="pin-dots">${"<i></i>".repeat(4)}</div><div class="err" id="perr">${esc(err)}</div>
+      <div class="pin-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "", 0, "⌫"].map((k) => k === "" ? "<span></span>" : `<button type="button" data-k="${k}">${k}</button>`).join("")}</div></div>`;
+    const dots = [...$app.querySelectorAll(".pin-dots i")], perr = document.getElementById("perr");
+    const show = () => dots.forEach((d, i) => d.classList.toggle("on", i < pin.length));
+    const go = async () => {
+      try { const d = await api("login", { method: "POST", body: { pin } }); token = d.token; store.set("life.token", token); boot(); }
+      catch (x) { pin = ""; show(); perr.textContent = x.message === "signin" ? "" : x.message; $app.querySelector(".pin-dots").classList.add("shake"); setTimeout(() => $app.querySelector(".pin-dots")?.classList.remove("shake"), 450); }
     };
-  }
-  async function linkSignIn() {
-    const m = location.hash.match(/^#k=([^&]+)/);
-    if (!m) return;
-    history.replaceState(null, "", location.pathname);
-    try { const d = await api("login", { method: "POST", body: { key: decodeURIComponent(m[1]) } }); token = d.token; store.set("life.token", token); }
-    catch (x) { renderLogin(x.message); throw x; }
+    const press = (k) => { if (k === "⌫") pin = pin.slice(0, -1); else if (pin.length < 4) pin += k; perr.textContent = ""; show(); if (pin.length === 4) setTimeout(go, 120); };
+    $app.querySelector(".pin-pad").onclick = (e) => { const b = e.target.closest("button[data-k]"); if (b) { if (navigator.vibrate) navigator.vibrate(8); press(b.dataset.k); } };
+    document.onkeydown = (e) => { if (!document.querySelector(".pin-pad")) return; if (/^\d$/.test(e.key)) press(e.key); else if (e.key === "Backspace") press("⌫"); };
   }
 
   // ---------- Data ----------
+  const EMPTY = () => ({ pkgs: [], work: [], wsec: [], status: {} });
   async function boot() {
     if (!token) return renderLogin();
-    try { D = { todo: [], wish: [], pkgs: [], events: [], work: [], wsec: [], status: {}, ...(await api("all")) }; } catch (e) { if (e.message !== "signin") $app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    try { D = { ...EMPTY(), ...(await api("all")) }; } catch (e) { if (e.message !== "signin") $app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     render();
-    loadTrim(); loadMoney(); loadGV(); loadAlbums(); pwLoad();
+    loadMoney(); pwLoad();
   }
-  async function loadTrim() { try { trim = await api("trim"); } catch (_) { trim = { ready: false, why: "Couldn’t load" }; } if (["", "trim", "pkgs"].includes(route())) render(); }
   async function loadMoney() { try { money = await api("money"); } catch (_) { money = { ready: false, why: "Couldn’t load" }; } if (["", "money"].includes(route())) render(); }
 
   async function save(col, doc) {
@@ -85,7 +81,6 @@
     render();
     return saved;
   }
-  async function reloadAll() { try { D = { todo: [], wish: [], pkgs: [], events: [], work: [], wsec: [], status: {}, ...(await api("all")) }; render(); } catch (e) {} }
   async function remove(col, id) {
     await api(`c/${col}/${id}`, { method: "DELETE" });
     D[col] = D[col].filter((x) => x.id !== id);
@@ -94,9 +89,9 @@
 
   // ---------- Routing ----------
   const route = () => location.hash.replace(/^#/, "").split("?")[0];
-  window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); if (route() === "trim" || route() === "pkgs") loadTrim(); });
-  const TABS = [["", "Home", "home"], ["money", "Money", "wallet"], ["trim", "Trim", "chart"], ["guns", "Vault", "shield"], ["more", "More", "grid"]];
-  const MORE = ["todo", "pkgs", "wish", "photos", "keys", "cal", "docs", "work"];
+  window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+  const TABS = [["", "Home", "home"], ["todo", "To-Do", "check"], ["money", "Money", "wallet"], ["pkgs", "Tracking", "box"], ["more", "More", "grid"]];
+  const MORE = ["keys", "docs"];
   const ICON = {
     home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     wallet: '<rect x="3" y="6" width="18" height="14" rx="2.5"/><path d="M3 10h18"/><circle cx="16.5" cy="15" r="1.2"/>',
@@ -127,7 +122,7 @@
   const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
   const top = (title, right = "") => {
     const isTab = TABS.some(([r]) => r === route());
-    const eyebrow = { "To-Do": "Today’s list", "Wish List": "Wants", "Trim Sales": "Trim Wellness", Incoming: "Deliveries", Money: "Portfolio", "Photo Vault": "Memories", "Gun Vault": "Safe Ledger", Passwords: "Encrypted", Calendar: "Schedule", Documents: "Encrypted", "Meineke Tasks": "Work" }[title] || "Life";
+    const eyebrow = { "To-Do": "Personal & Work", Tracking: "Deliveries", Money: "Portfolio", Passwords: "Encrypted", Documents: "Encrypted" }[title] || "Life";
     return `<div class="top">${isTab ? "" : `<button class="back" data-go="">‹ Home</button>`}<div style="flex:1"></div>${right}</div><h1 data-eyebrow="${eyebrow}">${title}</h1>`;
   };
 
@@ -138,9 +133,6 @@
       nav.className = "tabs";
       nav.innerHTML = `<div class="in"><span class="ind"></span>${TABS.map(([r, n, ic]) => r === "more" ? `<a href="#" data-act="more" data-tab="more">${svg(ic)}<span>${n}</span></a>` : `<a href="#${r}" data-tab="${r}">${svg(ic)}<span>${n}</span></a>`).join("")}</div>`;
       document.body.appendChild(nav);
-      const fab = document.createElement("button");
-      fab.className = "gfab"; fab.dataset.act = "gerald"; fab.setAttribute("aria-label", "Ask Gerald"); fab.innerHTML = "G";
-      document.body.appendChild(fab);
     }
     const r = route(), cur = MORE.includes(r) ? "more" : r, i = TABS.findIndex(([x]) => x === cur);
     nav.querySelectorAll("a").forEach((a) => a.classList.toggle("on", a.dataset.tab === cur));
@@ -150,12 +142,9 @@
   }
   // "More": every other section in one sheet.
   function moreSheet() {
-    const open = D.todo.filter((t) => !t.done).length, inc = D.pkgs.filter((p) => !p.delivered && !p.archived).length + (trim?.ready && Array.isArray(trim.incoming) ? trim.incoming.length : 0), wishes = D.wish.filter((w) => !w.got).length;
     const t = (href, ic, name, sub) => `<a class="more-t" href="#${href}" data-act="close-more">${svg(ic)}<b>${name}</b><small>${sub}</small></a>`;
-    const nx = upcoming(1)[0];
-    sheet(`<div class="more-h">Everything</div><div class="more-g">
-      ${t("work", "wrench", "Meineke Tasks", `${(D.work || []).filter((x) => !x.done).length} open`)}${t("cal", "cal", "Calendar", nx ? esc(nx[1].title).slice(0, 18) : "Nothing soon")}${t("todo", "check", "To-Do", `${open} open`)}${t("pkgs", "box", "Incoming", `${inc} on the way`)}${t("wish", "gift", "Wish List", `${wishes} item${wishes === 1 ? "" : "s"}`)}
-      ${t("photos", "photo", "Photo Vault", PV.albums ? `${PV.total || 0} photos` : "Albums")}${t("keys", "lock", "Passwords", PW.key ? `${PW.vault.items.length} logins` : "Locked")}${t("docs", "id", "Documents", PW.key ? `${(PW.vault.docs || []).length} saved` : "Locked")}
+    sheet(`<div class="more-h">More</div><div class="more-g">
+      ${t("keys", "lock", "Passwords", PW.key ? `${PW.vault.items.length} logins` : "Locked")}${t("docs", "id", "Documents", PW.key ? `${(PW.vault.docs || []).length} saved` : "Locked")}
       </div>`);
     document.getElementById("modal")?.classList.add("more-modal");
   }
@@ -163,7 +152,7 @@
   let lastRoute = null;
   function render() {
     const r = route();
-    const page = { todo: pTodo, wish: pWish, trim: pTrim, pkgs: pPkgs, money: pMoney, photos: pPhotos, guns: pGuns, keys: pKeys, cal: pCal, docs: pDocs, work: pWork }[r] || pHome;
+    const page = { todo: pTodo, pkgs: pPkgs, money: pMoney, keys: pKeys, docs: pDocs }[r] || pHome;
     const fresh = r !== lastRoute;
     lastRoute = r;
     let html;
@@ -284,82 +273,35 @@
 
   // ---------- Home ----------
   function pHome() {
-    const today = todayKey();
-    const open = D.todo.filter((t) => !t.done).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
-    const late = open.filter((t) => t.due && t.due <= today).length;
-    const wishes = D.wish.filter((w) => !w.got);
+    const today = todayKey(), now = new Date();
+    const open = (D.work || []).filter((t) => !t.done);
     const active = D.pkgs.filter((p) => !p.delivered && !p.archived), ofd = active.filter((p) => p.statusCode === 4).length;
-    const trimIn = trim?.ready && Array.isArray(trim.incoming) ? trim.incoming.length : 0;
-    const n = (v, fmt) => `<span data-count="${+v || 0}"${fmt ? ` data-fmt="${fmt}"` : ""}>${fmt === "usd" ? usd(v, false) : v}</span>`;
+    const mv = moneyView();
+    const k = (v) => { v = +v || 0; const a = Math.abs(v); return (v < 0 ? "-" : "") + "$" + (a >= 1e6 ? (a / 1e6).toFixed(1) + "M" : a >= 1e3 ? (a / 1e3).toFixed(a >= 1e5 ? 0 : 1) + "k" : Math.round(a).toLocaleString()); };
 
-    // Portfolio
-    const mv = moneyView(), accts = mv.shown;
-    const portfolio = money?.ready
-      ? `<div class="lbl">Liquid cash</div><div class="hero-num">${n(mv.cash, "usd")}</div>
-         <div class="cols"><div><div class="lbl">Credit owed</div><div class="v">${usd(mv.credit, false)}</div></div>
-         <div><div class="lbl">Accounts</div><div class="v">${accts.length}</div></div>
-         <div><div class="lbl">Synced</div><div class="v">${money.lastSync ? ago(Date.parse(money.lastSync)) : "—"}</div></div></div>`
-      : `<div class="lbl">Liquid cash</div><div class="quiet">${esc(money?.why || "Loading…")}</div>`;
-
-    // Trim: elegant gold line over the week
-    let trimBody = `<div class="quiet">${esc(trim?.why || "Loading…")}</div>`;
-    if (trim?.ready) {
-      const wk = trim.week.filter((d) => d.day <= trim.today), max = Math.max(1, ...trim.week.map((d) => d.sales));
-      const W = 300, H = 40, pts = wk.map((d, i) => [(i / 6) * W, H - 6 - (d.sales / max) * (H - 14)]);
-      const line = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
-      const area = pts.length ? `${line} L${pts[pts.length - 1][0].toFixed(1)} ${H} L0 ${H} Z` : "";
-      const last = pts[pts.length - 1] || [0, H];
-      const diff = trim.wtd.sales - trim.lastWeekToDate.sales;
-      trimBody = `<div class="tsm"><div class="tsm-l"><div class="lbl">Today</div><div class="tsm-num">${n(trim.daily.sales, "usd")}</div>
-          <div class="delta ${diff >= 0 ? "up" : "down"}">${diff >= 0 ? "▲" : "▼"} ${usd(Math.abs(diff), false)} <small>vs last wk</small></div></div>
-        <svg class="chart tsm-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d4af37" stop-opacity=".35"/><stop offset="1" stop-color="#d4af37" stop-opacity="0"/></linearGradient></defs>
-          <path d="${area}" fill="url(#ga)" class="area"/><path d="${line}" fill="none" stroke="#f0d27a" stroke-width="1.6" class="draw" vector-effect="non-scaling-stroke"/>
-          <circle cx="${last[0]}" cy="${last[1]}" r="3" fill="#f6dd8c" class="dot"/></svg></div>
-        <div class="tsm-cols"><span><i>Wk</i> ${usd(trim.wtd.sales, false)}</span><span><i>Mo</i> ${usd(trim.mtd.sales, false)}</span><span><i>Yr</i> ${usd(trim.ytd.sales, false)}</span></div>`;
-    }
-
-    // ---- Ticker: the whole picture in one gold ribbon
-    const k = (v) => { v = +v || 0; const a = Math.abs(v); return (v < 0 ? "-" : "") + "$" + (a >= 1e6 ? (a / 1e6).toFixed(2) + "M" : a >= 1e3 ? (a / 1e3).toFixed(a >= 1e5 ? 0 : 1) + "k" : Math.round(a).toLocaleString()); };
-    const gvt = gvTotals();
-    const tdiff = trim?.ready ? trim.wtd.sales - trim.lastWeekToDate.sales : 0;
-    const tk = [];
-    if (money?.ready) { tk.push(["money", "Cash", usd(mv.cash, false)]); tk.push(["money", "Credit", usd(mv.credit, false)]); }
-    if (trim?.ready) { tk.push(["trim", "Trim today", usd(trim.daily.sales, false)]); tk.push(["trim", "Trim week", `${usd(trim.wtd.sales, false)} <b class="${tdiff >= 0 ? "up" : "down"}">${tdiff >= 0 ? "▲" : "▼"} ${k(Math.abs(tdiff))}</b>`]); tk.push(["trim", "Trim month", usd(trim.mtd.sales, false)]); tk.push(["trim", "Trim YTD", usd(trim.ytd.sales, false)]); }
-    if (gvt) tk.push(["guns", "Vault", usd(gvt.all, false)]);
-    if (active.length + trimIn) tk.push(["pkgs", "Incoming", `${active.length + trimIn}${ofd ? ` · ${ofd} today` : ""}`]);
-    const tkHTML = tk.map(([h, l, v]) => `<a href="#${h}"><i>${l}</i>${v}</a>`).join('<span class="tk-dot">◆</span>');
-    const ticker = tk.length ? `<div class="ticker" style="--i:0"><div class="tk-track" style="--dur:${Math.max(24, tk.length * 6)}s">${tkHTML}<span class="tk-dot">◆</span>${tkHTML}<span class="tk-dot">◆</span></div></div>` : "";
-
-    // ---- Today: one timeline of what matters (calendar, due to-dos, deliveries)
-    const now = new Date(), hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    // ---- Today: tasks due (personal + work) and deliveries arriving
     const tl = [];
-    for (const e of evOn(today)) if (!(e.done || []).includes(today)) tl.push({ t: e.time || "00:00", when: clk(e.time), what: e.title, c: (KIND[e.kind] || KIND.other)[1], href: "cal", past: e.time && (e.end || e.time) < hm });
-    (D.work || []).filter((t) => !t.done && t.due && t.due <= today).forEach((t) => tl.push({ t: t.due < today ? "99:96" : t.time || "99:97", when: t.due < today ? "Overdue" : t.time ? clk(t.time) : "Today", what: t.text, c: t.due < today ? "#ff9585" : "#e2c060", href: "work" }));
-    open.filter((t) => t.due && t.due <= today).slice(0, 3).forEach((t) => tl.push({ t: "99:98", when: t.due < today ? "Overdue" : "Today", what: t.text, c: t.due < today ? "#ff9585" : "#d4af37", href: "todo" }));
-    active.filter((p) => p.statusCode === 4 || (p.eta && p.eta.slice(0, 10) === today)).forEach((p) => tl.push({ t: "99:99", when: "Arriving", what: p.label || "Package", c: "#8fb8ff", href: "pkgs" }));
+    open.filter((t) => t.due && t.due <= today).forEach((t) => tl.push({ t: t.due < today ? "00:00" : t.time || "99:97", when: t.due < today ? "Overdue" : t.time ? clk(t.time) : "Today", what: t.text, tag: catOf(t) === "work" ? "Work" : "Personal", c: t.due < today ? "#ff9585" : catOf(t) === "work" ? "#e2c060" : "#b9d98f", href: "todo" }));
+    active.filter((p) => p.statusCode === 4 || (p.eta && p.eta.slice(0, 10) === today)).forEach((p) => tl.push({ t: "99:99", when: "Arriving", what: p.label || "Package", tag: "", c: "#8fb8ff", href: "pkgs" }));
     tl.sort((x, y) => x.t.localeCompare(y.t));
-    const nx = !tl.length ? upcoming(2) : [];
-    const todayCard = `<a class="lux today" href="#cal" style="--i:1"><div class="lux-h"><span>Today · ${now.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</span><span class="chev">›</span></div>
-      ${tl.length ? `<div class="tl">${tl.slice(0, 4).map((x) => `<div class="tl-r ${x.past ? "past" : ""}" data-act="tl" data-id="${x.href}"><span class="tl-n" style="--c:${x.c}"></span><span class="tl-w">${esc(x.when)}</span><span class="tl-t">${esc(x.what)}</span></div>`).join("")}${tl.length > 4 ? `<div class="tl-more">+${tl.length - 4} more</div>` : ""}</div>`
-        : `<div class="tl-clear">Clear day.${nx.length ? ` Next: <b>${esc(nx[0][1].title)}</b> · ${esc(dayLabel(nx[0][0]).replace(/^(\w+day), /, ""))}${nx[0][1].time ? " " + clk(nx[0][1].time) : ""}` : ""}</div>`}</a>`;
+    const next = open.filter((t) => t.due && t.due > today).sort((a, b) => a.due.localeCompare(b.due))[0];
+    const todayCard = `<a class="lux today" href="#todo" style="--i:1"><div class="lux-h"><span>Today · ${now.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</span><span class="chev">›</span></div>
+      ${tl.length ? `<div class="tl">${tl.slice(0, 5).map((x) => `<div class="tl-r" data-act="tl" data-id="${x.href}"><span class="tl-n" style="--c:${x.c}"></span><span class="tl-w">${esc(x.when)}</span><span class="tl-t">${esc(x.what)}</span></div>`).join("")}${tl.length > 5 ? `<div class="tl-more">+${tl.length - 5} more</div>` : ""}</div>`
+        : `<div class="tl-clear">Nothing due today.${next ? ` Next: <b>${esc(next.text)}</b> · ${esc(fmtDay(next.due))}` : ""}</div>`}</a>`;
 
-    // ---- Subdials: every section as a chronograph sub-dial
-    const dial = (href, ic, label, val, _frac, i) => `<a class="dial" href="#${href}" style="--i:${i}"><span class="dial-o"><svg viewBox="0 0 64 64" class="dial-ticks">${Array.from({ length: 12 }, (_, j) => `<line x1="32" y1="3" x2="32" y2="${j % 3 ? 5 : 7}" transform="rotate(${j * 30} 32 32)"/>`).join("")}</svg>
+    // ---- Sub-dials: one per section
+    const dial = (href, ic, label, val, i) => `<a class="dial" href="#${href}" style="--i:${i}"><span class="dial-o"><svg viewBox="0 0 64 64" class="dial-ticks">${Array.from({ length: 12 }, (_, j) => `<line x1="32" y1="3" x2="32" y2="${j % 3 ? 5 : 7}" transform="rotate(${j * 30} 32 32)"/>`).join("")}</svg>
       <span class="dial-i">${svg(ic)}</span>${val !== "" && val !== "—" && val !== 0 ? `<span class="dial-b">${val}</span>` : ""}</span><span class="dial-l">${label}</span></a>`;
-    const doneN = D.todo.filter((t) => t.done).length, evN = evOn(today).length;
-    const dayFrac = (now.getHours() * 60 + now.getMinutes()) / 1440;
-    const docs = PW.key ? (PW.vault.docs || []) : null, docsOk = docs ? docs.filter((d) => !d.expires || d.expires > today).length : 0;
-    const dials = `<div class="dials">
-      ${dial("todo", "check", "To-Do", open.length, open.length + doneN ? doneN / (open.length + doneN) : 1, 2)}
-      ${dial("pkgs", "box", "Incoming", active.length + trimIn, active.length ? ofd / active.length : 0, 3)}
-      ${dial("cal", "cal", "Calendar", evN, dayFrac, 4)}
-      ${dial("trim", "chart", "Trim wk", trim?.ready ? k(trim.wtd.sales) : "—", trim?.ready && trim.lastWeekToDate.sales ? trim.wtd.sales / trim.lastWeekToDate.sales : trim?.ready ? 1 : 0, 5)}
-      ${dial("guns", "shield", "Vault", gvt ? k(gvt.all) : "—", gvt ? 1 : 0, 6)}
-      ${dial("keys", "lock", "Passwords", PW.key ? PW.vault.items.length : "", PW.key ? 1 : 0, 7)}
-      ${dial("docs", "id", "Documents", docs ? docs.length : "", docs && docs.length ? docsOk / docs.length : 0, 8)}
-      ${dial("work", "wrench", "Meineke", (D.work || []).filter((x) => !x.done).length, 0, 9)}
+    const docs = PW.key ? (PW.vault.docs || []) : null;
+    const nP = open.filter((t) => catOf(t) === "personal").length, nW = open.filter((t) => catOf(t) === "work").length;
+    const dials = `<div class="dials five">
+      ${dial("todo", "check", "To-Do", open.length, 2)}
+      ${dial("money", "wallet", "Money", money?.ready ? k(mv.cash) : "", 3)}
+      ${dial("pkgs", "box", "Tracking", active.length, 4)}
+      ${dial("keys", "lock", "Passwords", PW.key ? PW.vault.items.length : "", 5)}
+      ${dial("docs", "id", "Documents", docs ? docs.length : "", 6)}
     </div>`;
-    const wishLine = wishes.length ? `<a class="wl" href="#wish" style="--i:10">${svg("gift")}<span>Wish list · ${wishes.length} item${wishes.length === 1 ? "" : "s"} · ${usd(wishes.reduce((t, w) => t + (+w.price || 0), 0), false)}</span><span class="chev">›</span></a>` : "";
+    const split = open.length ? `<div class="hsplit" style="--i:7"><a href="#todo" data-act="tl-cat" data-id="personal"><i>Personal</i><b>${nP}</b><small>open</small></a><a href="#todo" data-act="tl-cat" data-id="work"><i>Work</i><b>${nW}</b><small>open</small></a><a href="#pkgs"><i>Tracking</i><b>${active.length}</b><small>${ofd ? ofd + " out today" : "on the way"}</small></a></div>` : "";
 
     return `<section class="hero">
         <div class="spot"></div>
@@ -368,78 +310,16 @@
           <figure class="us"><picture><source srcset="/us.webp?v=6" type="image/webp"><img src="/us.png?v=6" alt="Jeff and Lindsey" draggable="false"></picture></figure>
         </div></div>
       </section>
-      ${ticker}
-      <div class="askbar" data-act="gerald" role="button"><span class="gdot">G</span><span class="grow">Ask Gerald anything…</span><span class="ask-mic" data-act="gerald-talk" role="button" aria-label="Talk to Gerald">${svg("mic")}</span></div>
-      ${todayCard}${dials}${wishLine}
+      ${todayCard}${dials}${split}
 `;
   }
 
-  // Original business maxims, one per day of the year.
-  const QUOTES = [
-    "Build the business you'd want to buy.",
-    "The customer remembers how you made them feel long after they forget the price.",
-    "Standards aren't what you say. They're what you tolerate.",
-    "Small wins, stacked daily, beat big plans left on paper.",
-    "Lead from the front on the hard days. That's the only time it counts.",
-    "Cash is the scoreboard. Culture is how you keep winning.",
-    "Hire for attitude, train for skill, keep for character.",
-    "Every bay full, every promise kept.",
-    "If it isn't measured, it's just a guess with confidence.",
-    "Your team watches what you do far more than what you say.",
-    "Done right beats done twice.",
-    "The best time to fix a problem is before the customer finds it.",
-    "Momentum is built in the boring hours.",
-    "A follow-up call is worth ten promises.",
-    "Be the calmest person in the room when things go sideways.",
-    "Profit is the reward for solving problems people will pay to have solved.",
-    "Invest in people before you invest in equipment.",
-    "Excuses don't scale. Systems do.",
-    "Win the morning and the rest of the day follows.",
-    "Make the next step obvious for your team, and they'll take it.",
-    "Trust is earned in drops and lost in buckets.",
-    "The details nobody sees are the ones that build the reputation.",
-    "Grow quietly. Let the results be loud.",
-    "Pressure is a privilege. It means something's riding on you.",
-    "Don't manage the numbers. Manage the habits that make them.",
-    "A good leader takes a little more blame and a little less credit.",
-    "Discipline today buys freedom tomorrow.",
-    "Treat every Tuesday like it's Black Friday and Black Friday takes care of itself.",
-    "Build it with someone who believes in you, and build it for them too.",
-    "Consistency is the most underrated competitive advantage.",
-    "The work you avoid is usually the work that matters most.",
-    "Raise the floor before you chase the ceiling.",
-    "Wealth is patience with a plan.",
-    "Show up the same on the hard days as the easy ones.",
-    "Teach the why and the how takes care of itself.",
-    "Protect your reputation like it's your best asset, because it is.",
-    "Say what you'll do, do what you said, then do a little more.",
-    "Good people stay where they're seen, heard and paid fairly.",
-    "Clarity is kindness. Tell people exactly what winning looks like.",
-    "You don't rise to your goals; you fall to your systems.",
-  ];
-  const dayOfYear = () => { const d = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" })); return Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5); };
-
-  // ---------- To-Do ----------
-  function pTodo() {
-    const open = D.todo.filter((t) => !t.done).sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
-    const done = D.todo.filter((t) => t.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
-    const today = todayKey();
-    const row = (t) => `<div class="item ${t.done ? "done" : ""}">
-      <button class="chk ${t.done ? "on" : ""}" data-act="todo-toggle" data-id="${t.id}">${t.done ? "✓" : ""}</button>
-      <div class="grow" data-act="todo-edit" data-id="${t.id}" style="cursor:pointer"><div class="t">${esc(t.text)}</div>
-      ${t.due || t.src === "home" ? `<div class="sub">${t.due ? `<span style="color:${!t.done && t.due < today ? "var(--bad)" : !t.done && t.due === today ? "var(--warn)" : ""}">${t.due === today ? "Today" : fmtDay(t.due)}</span>` : ""}${t.src === "home" && t.repeat ? `${t.due ? " · " : ""}Every ${t.repeat === "weekly" ? "week" : t.repeat === "daily" ? "day" : t.repeat === "monthly" ? "month" : esc(t.repeat)}` : ""}${t.src === "home" && t.by === "lindsey" ? `${t.due || t.repeat ? " · " : ""}From Lindsey` : ""}</div>` : ""}</div></div>`;
-    const homeO = open.filter((t) => t.src === "home"), mineO = open.filter((t) => t.src !== "home");
-    return top("To-Do") + `
-      <form class="card" data-form="todo-add"><div class="row"><input name="text" placeholder="Add a to-do…" class="grow" required>
-      <button class="btn">Add</button></div><label class="duefield"><span>Due date</span><input name="due" type="date"></label></form>
-      ${homeO.length ? `<h3 class="todohd">Home <span>shared with Lindsey</span></h3><div class="list">${homeO.map(row).join("")}</div>` : ""}
-      ${mineO.length ? `${homeO.length ? `<h3 class="todohd">Mine</h3>` : ""}<div class="list">${mineO.map(row).join("")}</div>` : homeO.length ? "" : `<div class="empty">All clear.</div>`}
-      ${done.length ? `<h3><button class="icon" data-act="todo-showdone" style="font-size:13px;color:var(--mute)">${ui.todoShowDone ? "▾" : "▸"} Done (${done.length})</button></h3>${ui.todoShowDone ? `<div class="list">${done.map(row).join("")}</div>` : ""}` : ""}`;
-  }
-
-  // ---------- Meineke Tasks (work) ----------
-  const WK = { sec: "", showDone: false };
-  const wSecs = () => (D.wsec || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+  // ---------- To-Do: one list, two categories (Personal / Work). Each category has its own lists. ----------
+  const WK = { cat: "personal", sec: "", showDone: false };
+  const CATN = { personal: "Personal", work: "Work" };
+  const catOf = (x) => (x.cat === "personal" ? "personal" : "work");
+  const wSecs = (cat = WK.cat) => (D.wsec || []).filter((x) => catOf(x) === cat).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const tasksIn = (cat = WK.cat) => (D.work || []).filter((t) => catOf(t) === cat);
   const WREMS = [[0, "At due time"], [15, "15 min"], [30, "30 min"], [60, "1 hour"], [120, "2 hours"], [1440, "1 day"], [2880, "2 days"], [10080, "1 week"]];
   function wkWhen(t) {
     const today = todayKey();
@@ -447,9 +327,10 @@
     const lbl = t.due === today ? "Today" : t.due === dAdd(today, 1) ? "Tomorrow" : fmtDay(t.due);
     return `${lbl}${t.time ? " · " + clk(t.time) : ""}`;
   }
-  function pWork() {
-    const today = todayKey(), all = D.work || [], secs = wSecs();
-    const inSec = (t) => !WK.sec || (WK.sec === "_none" ? !t.section || !secs.some((x) => x.name === t.section) : t.section === WK.sec);
+  function pTodo() {
+    const today = todayKey(), cat = WK.cat, all = tasksIn(cat), secs = wSecs(cat);
+    if (WK.sec && !secs.some((x) => x.name === WK.sec)) WK.sec = "";
+    const inSec = (t) => !WK.sec || t.section === WK.sec;
     const sortT = (a, b) => (a.due || "9999").localeCompare(b.due || "9999") || (a.time || "").localeCompare(b.time || "") || (a.priority === "high" ? -1 : b.priority === "high" ? 1 : 0);
     const open = all.filter((t) => !t.done && inSec(t)).sort(sortT);
     const done = all.filter((t) => t.done && inSec(t)).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
@@ -458,28 +339,28 @@
       <div class="grow" data-act="wk-edit" data-id="${t.id}" style="cursor:pointer"><div class="t">${t.priority === "high" ? '<span class="wk-hi">!</span>' : ""}${esc(t.text)}</div>
       ${t.due || t.notes ? `<div class="sub">${[t.due ? `<span style="color:${!t.done && t.due < today ? "var(--bad)" : !t.done && t.due === today ? "var(--warn)" : ""}">${wkWhen(t)}</span>` : "", t.notes ? esc(t.notes.slice(0, 60)) : ""].filter(Boolean).join(" · ")}</div>` : ""}</div>
       ${!t.done ? `<button class="wk-bell ${t.remind && t.due ? "on" : ""}" data-act="wk-bell" data-id="${t.id}" aria-label="Reminder">${svg(t.remind && t.due ? "bell" : "belloff")}</button>` : ""}</div>`;
-    const cnt = (f) => all.filter((t) => !t.done && f(t)).length;
-    const unfiled = cnt((t) => !t.section || !secs.some((x) => x.name === t.section));
-    const chips = `<div class="pv-chips"><button class="${!WK.sec ? "on" : ""}" data-act="wk-sec" data-id="">All ${cnt(() => true)}</button>${secs.map((x) => `<button class="${WK.sec === x.name ? "on" : ""}" data-act="wk-sec" data-id="${esc(x.name)}">${esc(x.name)} ${cnt((t) => t.section === x.name) || ""}</button>`).join("")}<button class="wk-newsec" data-act="wk-secs">${secs.length ? "Edit" : "+ Section"}</button></div>`;
-    const add = `<form class="card wk-add" data-form="wk-add"><div class="row"><input name="text" placeholder="Add a Meineke task…" class="grow" required autocomplete="off"><button class="btn">Add</button></div>
-      <div class="wk-opts">${secs.length ? `<select name="section"><option value="">No section</option>${secs.map((x) => `<option ${WK.sec === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>` : ""}
+    const cnt = (c, f = () => true) => tasksIn(c).filter((t) => !t.done && f(t)).length;
+    const seg = `<div class="seg" style="margin-top:12px">${["personal", "work"].map((c) => `<button class="${cat === c ? "on" : ""}" data-act="wk-cat" data-id="${c}">${CATN[c]} Lists <small>${cnt(c) || ""}</small></button>`).join("")}</div>`;
+    const chips = `<div class="pv-chips"><button class="${!WK.sec ? "on" : ""}" data-act="wk-sec" data-id="">All ${cnt(cat) || ""}</button>${secs.map((x) => `<button class="${WK.sec === x.name ? "on" : ""}" data-act="wk-sec" data-id="${esc(x.name)}">${esc(x.name)} ${cnt(cat, (t) => t.section === x.name) || ""}</button>`).join("")}<button class="wk-newsec" data-act="wk-secs">${secs.length ? "Edit lists" : "+ New list"}</button></div>`;
+    const add = `<form class="card wk-add" data-form="wk-add"><div class="row"><input name="text" placeholder="Add a ${cat === "work" ? "work" : "personal"} task…" class="grow" required autocomplete="off"><button class="btn">Add</button></div>
+      <div class="wk-opts">${secs.length ? `<select name="section"><option value="">No list</option>${secs.map((x) => `<option ${WK.sec === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>` : ""}
       <input name="due" type="date"><label class="wk-flag"><input type="checkbox" name="hi"><span>! High</span></label></div></form>`;
-    // Group by section when showing All; otherwise one list sorted by due date.
     let body;
-    if (!open.length) body = `<div class="empty">Nothing open${WK.sec && WK.sec !== "_none" ? " in " + esc(WK.sec) : ""}.</div>`;
+    if (!open.length) body = `<div class="empty">Nothing open${WK.sec ? " in " + esc(WK.sec) : ""}.</div>`;
     else if (WK.sec || !secs.length) body = `<div class="list">${open.map(row).join("")}</div>`;
     else body = [...secs.map((x) => [x.name, open.filter((t) => t.section === x.name)]), ["Other", open.filter((t) => !t.section || !secs.some((x) => x.name === t.section))]].filter(([, l]) => l.length).map(([n, l]) => `<h3 class="pw-h">${esc(n)} <span>${l.length}</span></h3><div class="list">${l.map(row).join("")}</div>`).join("");
     const perm = typeof Notification !== "undefined" ? Notification.permission : "default";
-    const alerts = perm === "granted" ? "" : `<div class="card" style="margin-bottom:12px"><div class="row"><div class="grow"><div style="font-weight:600">Push notifications</div><div class="sub">Turn on to get task reminders on this phone.</div></div><button class="btn sm" data-act="push-on">Turn on</button></div></div>`;
-    return top("Meineke Tasks") + alerts + add + chips + body
-      + (done.length ? `<h3><button class="icon" data-act="wk-showdone" style="font-size:13px;color:var(--mute)">${WK.showDone ? "▾" : "▸"} Done (${done.length})</button></h3>${WK.showDone ? `<div class="list">${done.slice(0, 50).map(row).join("")}</div>` : ""}` : "")
-      + (unfiled && secs.length && !WK.sec ? "" : "");
+    const alerts = perm === "granted" ? "" : `<div class="card" style="margin-top:12px"><div class="row"><div class="grow"><div style="font-weight:600">Push notifications</div><div class="sub">Turn on to get task reminders on this phone.</div></div><button class="btn sm" data-act="push-on">Turn on</button></div></div>`;
+    return top("To-Do") + seg + alerts + add + chips + body
+      + (done.length ? `<h3><button class="icon" data-act="wk-showdone" style="font-size:13px;color:var(--mute)">${WK.showDone ? "▾" : "▸"} Done (${done.length})</button></h3>${WK.showDone ? `<div class="list">${done.slice(0, 50).map(row).join("")}</div>` : ""}` : "");
   }
   function wkForm(t = {}) {
-    const secs = wSecs(), rems = t.rems && t.rems.length ? t.rems : [0];
-    sheet(`<h2>${t.id ? "Edit" : "New"} Meineke task</h2><form data-form="wk-save" data-id="${t.id || ""}">
+    const cat = t.id ? catOf(t) : t.cat || WK.cat, rems = t.rems && t.rems.length ? t.rems : [0];
+    const secOpts = (c, sel) => `<option value="">No list</option>${wSecs(c).map((x) => `<option ${sel === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}<option value="__new">+ New list…</option>`;
+    sheet(`<h2>${t.id ? "Edit" : "New"} task</h2><form data-form="wk-save" data-id="${t.id || ""}">
       <label>Task</label><input name="text" value="${esc(t.text || "")}" required>
-      <label>Section</label><select name="section"><option value="">No section</option>${secs.map((x) => `<option ${t.section === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}<option value="__new">+ New section…</option></select>
+      <div class="cal-2"><div><label>Category</label><select name="cat"><option value="personal" ${cat === "personal" ? "selected" : ""}>Personal</option><option value="work" ${cat === "work" ? "selected" : ""}>Work</option></select></div>
+        <div><label>List</label><select name="section">${secOpts(cat, t.section)}</select></div></div>
       <div class="cal-2"><div><label>Due</label><input type="date" name="due" value="${esc(t.due || "")}"></div><div><label>Time</label><input type="time" name="time" value="${esc(t.time || "")}"></div></div>
       <label>Priority</label><select name="priority"><option value="normal">Normal</option><option value="high" ${t.priority === "high" ? "selected" : ""}>High</option></select>
       <label class="wk-sw"><input type="checkbox" name="remind" ${t.remind ? "checked" : ""}><span class="wk-swt"></span><b>Remind me</b></label>
@@ -489,67 +370,19 @@
       <div class="actions">${t.id ? `<button type="button" class="btn danger" data-act="wk-del" data-id="${t.id}">Delete</button>` : ""}<span class="sp"></span><button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn">Save</button></div></form>`);
     const F = document.querySelector('form[data-form="wk-save"]');
     F.remind.addEventListener("change", () => { F.querySelector(".wk-rem").hidden = !F.remind.checked; if (F.remind.checked && !F.due.value) F.due.value = todayKey(); });
-    F.section.addEventListener("change", async () => { if (F.section.value !== "__new") return; const n = (prompt("New section name") || "").trim(); if (!n) { F.section.value = t.section || ""; return; } await save("wsec", { name: n, order: Date.now() }); F.section.insertAdjacentHTML("afterbegin", ""); const o = document.createElement("option"); o.textContent = n; F.section.insertBefore(o, F.section.lastElementChild); F.section.value = n; });
+    F.cat.addEventListener("change", () => { F.section.innerHTML = secOpts(F.cat.value, ""); });
+    F.section.addEventListener("change", async () => { if (F.section.value !== "__new") return; const n = (prompt("New list name") || "").trim(); if (!n) { F.section.value = ""; return; } await save("wsec", { name: n, cat: F.cat.value, order: Date.now() }); F.section.innerHTML = secOpts(F.cat.value, n); });
   }
   function wkSecsSheet() {
     const secs = wSecs();
-    sheet(`<h2>Sections</h2><div class="sub" style="margin-bottom:10px">Make your own groups — by store, project, person, whatever works.</div>
+    sheet(`<h2>${CATN[WK.cat]} lists</h2><div class="sub" style="margin-bottom:10px">Make your own lists — by store, project, room, whatever works.</div>
       <div class="list">${secs.map((x, i) => `<div class="item"><div class="grow t">${esc(x.name)}</div>
-        <button class="btn ghost sm" data-act="wsec-up" data-id="${x.id}" ${i ? "" : "disabled"}>↑</button><button class="btn ghost sm" data-act="wsec-ren" data-id="${x.id}">Rename</button><button class="btn ghost sm" data-act="wsec-del" data-id="${x.id}" style="color:var(--bad)">Delete</button></div>`).join("") || `<div class="empty" style="padding:14px">No sections yet.</div>`}</div>
-      <form data-form="wsec-add" style="margin-top:12px"><div class="row"><input name="name" placeholder="New section name" class="grow" required><button class="btn">Add</button></div></form>
+        <button class="btn ghost sm" data-act="wsec-up" data-id="${x.id}" ${i ? "" : "disabled"}>↑</button><button class="btn ghost sm" data-act="wsec-ren" data-id="${x.id}">Rename</button><button class="btn ghost sm" data-act="wsec-del" data-id="${x.id}" style="color:var(--bad)">Delete</button></div>`).join("") || `<div class="empty" style="padding:14px">No lists yet.</div>`}</div>
+      <form data-form="wsec-add" style="margin-top:12px"><div class="row"><input name="name" placeholder="New list name" class="grow" required><button class="btn">Add</button></div></form>
       <div class="actions"><span class="sp"></span><button class="btn ghost" data-act="close">Done</button></div>`);
   }
 
-  // ---------- Wish list ----------
-  function pWish() {
-    const pr = { high: 0, med: 1, low: 2 };
-    const open = D.wish.filter((w) => !w.got).sort((a, b) => pr[a.priority] - pr[b.priority] || (b.price || 0) - (a.price || 0));
-    const got = D.wish.filter((w) => w.got);
-    const pill = { high: '<span class="pill bad">High</span>', med: '<span class="pill warn">Medium</span>', low: '<span class="pill">Low</span>' };
-    const row = (w) => `<div class="item ${w.got ? "done" : ""}">
-      <button class="chk ${w.got ? "on" : ""}" data-act="wish-toggle" data-id="${w.id}" title="Got it">${w.got ? "✓" : ""}</button>
-      <div class="grow" data-act="wish-edit" data-id="${w.id}" style="cursor:pointer"><div class="t">${esc(w.name)}</div>
-      <div class="sub">${w.price ? usd(w.price) + " · " : ""}${w.got ? "Got it" : pill[w.priority]}${w.notes ? " · " + esc(w.notes) : ""}</div></div>
-      ${w.url ? `<a class="btn ghost sm" href="${esc(w.url)}" target="_blank" rel="noopener">Open</a>` : ""}</div>`;
-    return top("Wish List", `<button class="btn sm" data-act="wish-new">+ Add</button>`) + `
-      <div class="sub">${open.length} items · ${usd(open.reduce((t, w) => t + (+w.price || 0), 0))}</div><div style="height:12px"></div>
-      ${open.length ? `<div class="list">${open.map(row).join("")}</div>` : `<div class="empty">Nothing on the list yet.</div>`}
-      ${got.length ? `<h3><button class="icon" data-act="wish-showgot" style="font-size:13px;color:var(--mute)">${ui.wishShowGot ? "▾" : "▸"} Got it (${got.length})</button></h3>${ui.wishShowGot ? `<div class="list">${got.map(row).join("")}</div>` : ""}` : ""}`;
-  }
-  function wishForm(w = { priority: "med" }) {
-    sheet(`<h2>${w.id ? "Edit" : "Add"} wish</h2><form data-form="wish-save" data-id="${w.id || ""}">
-      <label>Item</label><input name="name" value="${esc(w.name)}" required>
-      <label>Link</label><input name="url" type="url" value="${esc(w.url)}" placeholder="https://">
-      <div class="row"><div class="grow"><label>Price</label><input name="price" inputmode="decimal" value="${w.price || ""}"></div>
-      <div class="grow"><label>Priority</label><select name="priority">${["high", "med", "low"].map((p) => `<option value="${p}" ${w.priority === p ? "selected" : ""}>${{ high: "High", med: "Medium", low: "Low" }[p]}</option>`).join("")}</select></div></div>
-      <label>Notes</label><textarea name="notes">${esc(w.notes)}</textarea>
-      <div class="actions">${w.id ? `<button type="button" class="btn danger" data-act="wish-del" data-id="${w.id}">Delete</button>` : ""}<span class="sp"></span>
-      <button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn">Save</button></div></form>`);
-  }
-
-  // ---------- Trim sales ----------
-  function pTrim() {
-    const head = top("Trim Sales", `<button class="btn ghost sm" data-act="trim-refresh">Refresh</button>`);
-    if (!trim) return head + `<div class="empty">Loading…</div>`;
-    if (!trim.ready) return head + `<div class="card"><div style="font-weight:600">Not connected yet</div><div class="sub">${esc(trim.why)}</div></div>`;
-    const diff = trim.wtd.sales - trim.lastWeekToDate.sales;
-    const max = Math.max(1, ...trim.week.map((d) => d.sales));
-    const t = trim.today;
-    const stat = (k, r, extra = "") => `<div class="stat"><div class="k">${k}</div><div class="v money">${usd(r.sales, false)}</div><div class="s">${r.orders} order${r.orders === 1 ? "" : "s"}${extra}</div></div>`;
-    return head + `<div class="sub">Week runs Mon–Sun · updated ${new Date(trim.asOf).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</div>
-      <div class="stats" style="margin-top:12px">
-        ${stat("Today", trim.daily, ` · ${usd(trim.daily.profit, false)} profit`)}
-        ${stat("Yesterday", trim.yesterday)}
-        ${stat("Week to date", trim.wtd, `<br><span style="color:${diff >= 0 ? "var(--good)" : "var(--bad)"}">${diff >= 0 ? "▲" : "▼"} ${usd(Math.abs(diff), false)} vs last week</span>`)}
-        ${stat("Month to date", trim.mtd, trim.mtd.sheet ? ` · incl. ${usd(trim.mtd.sheet, false)} P&L sheet` : "")}
-        <div class="stat wide"><div class="k">Year to date</div><div class="v money">${usd(trim.ytd.sales, false)}</div><div class="s">${trim.ytd.orders} orders in tracker${trim.ytd.sheet ? ` + ${usd(trim.ytd.sheet, false)} from the P&L sheet` : ""}</div></div>
-      </div>
-      <h3>This week</h3><div class="card"><div class="bars">${trim.week.map((d) => `<div class="b ${d.day > t ? "fut" : ""}">
-        <span class="money">${d.sales ? usd(d.sales, false) : ""}</span><i style="height:${Math.round((d.sales / max) * 82)}%"></i>
-        <span style="${d.day === t ? "color:var(--text);font-weight:700" : ""}">${new Date(d.day + "T12:00:00").toLocaleDateString("en-US", { weekday: "short" })}</span></div>`).join("")}</div></div>`;
-  }
-
-  // ---------- Incoming: personal packages + Trim purchase orders ----------
+  // ---------- Tracking: packages on the way ----------
   const CARRIER = { usps: "USPS", ups: "UPS", fedex: "FedEx", dhl: "DHL", intl: "Intl post", amazon: "Amazon" };
   const carrierLink = (p) => {
     const n = encodeURIComponent(p.tracking);
@@ -587,32 +420,7 @@
       ${old.length ? `<h3><button class="icon" data-act="pkg-showold" style="font-size:13px;color:var(--mute)">${ui.pkgShowOld ? "▾" : "▸"} Delivered &amp; archived (${old.length})</button></h3>${ui.pkgShowOld ? old.map(card).join("") : ""}` : ""}
       <h3>Delivery alerts</h3><div class="card"><div class="row"><div class="grow"><div style="font-weight:600">Notifications on this device</div>
       <div class="sub" id="pushst">${pushState()}</div></div><button class="btn sm" data-act="push-on">Turn on</button></div></div>`;
-    const pos = trim?.ready && Array.isArray(trim.incoming) ? trim.incoming : null;
-    const poPill = (k) => {
-      if (k.delivered) return '<span class="pill good">Delivered</span>';
-      if (k.error) return `<span class="pill bad">${esc(k.error)}</span>`;
-      const s = k.status || "Waiting for first scan";
-      return `<span class="pill ${/out for delivery|pickup/i.test(s) ? "blue" : /transit/i.test(s) ? "warn" : /attempt|attention/i.test(s) ? "bad" : ""}">${esc(s)}</span>`;
-    };
-    const trimCard = (po) => {
-      const open = ui.open["po" + po.id], items = po.items || [], pk = po.packages || [];
-      const left = pk.filter((k) => !k.delivered).length;
-      return `<div class="card"><div class="row" data-act="po-open" data-id="${esc(po.id)}" style="cursor:pointer"><div class="grow">
-        <div style="font-weight:700">${esc(po.supplier || "Supplier")}${po.orderNo ? ` <span class="sub">· PO ${esc(po.orderNo)}</span>` : ""}</div>
-        <div class="sub">${po.date ? fmtDay(po.date) + " · " : ""}${items.length ? items.slice(0, 3).map((i) => `${i.qty}× ${esc(i.name)}`).join(", ") + (items.length > 3 ? ` +${items.length - 3} more` : "") : esc(po.status)}</div>
-        <div style="margin-top:7px">${pk.length ? (left ? `<span class="pill">${pk.length} package${pk.length === 1 ? "" : "s"}${left !== pk.length ? ` · ${pk.length - left} delivered` : ""}</span> ` + poPill(pk.find((k) => !k.delivered) || pk[0]) : poPill({ delivered: true })) : '<span class="pill">No tracking yet</span>'}</div></div>
-        <span class="sub">${open ? "▾" : "▸"}</span></div>
-        ${open ? `<div style="margin-top:10px">${pk.map((k) => `<div class="ev"><div class="row"><div class="grow">${esc((CARRIER[k.carrier] || "") + " " + k.tracking)}<small>${esc(k.summary || "")}${k.checkedAt ? " · checked " + ago(k.checkedAt) : ""}</small></div>${poPill(k)}</div>
-          <a class="btn ghost sm" style="margin-top:6px;display:inline-block" href="${carrierLink({ tracking: k.tracking, carrier: k.carrier || guessCarrier(k.tracking) })}" target="_blank" rel="noopener">Carrier site</a></div>`).join("")}
-          ${items.length > 3 ? `<div class="note">${items.map((i) => `${i.qty}× ${esc(i.name)}`).join(" · ")}</div>` : ""}</div>` : ""}</div>`;
-    };
-    const trimHtml = !trim ? `<div class="empty">Loading…</div>` : !trim.ready ? `<div class="card"><div class="sub">${esc(trim.why)}</div></div>`
-      : !pos ? `<div class="card"><div class="sub">Trim tracker needs its latest update to share purchase orders.</div></div>`
-      : pos.length ? `<div class="note" style="margin:0 0 10px">Open purchase orders from the Trim tracker · statuses update there every 15 minutes</div>${pos.map(trimCard).join("")}` : `<div class="empty">No purchase orders on the way.</div>`;
-    const tab = ui.inTab;
-    return top("Incoming", tab === "personal" ? `<button class="btn ghost sm" data-act="pkg-check">Check now</button>` : `<button class="btn ghost sm" data-act="trim-refresh">Refresh</button>`) + `
-      <div class="seg" style="margin-top:12px"><button class="${tab === "personal" ? "on" : ""}" data-act="in-tab" data-id="personal">Personal (${active.length})</button><button class="${tab === "trim" ? "on" : ""}" data-act="in-tab" data-id="trim">Trim Incoming (${pos ? pos.length : "–"})</button></div>
-      ${tab === "trim" ? trimHtml : personal}`;
+    return top("Tracking", `<button class="btn ghost sm" data-act="pkg-check">Check now</button>`) + personal;
   }
   const guessCarrier = (t) => { t = String(t || "").replace(/\s+/g, "").toUpperCase(); return /^1Z/.test(t) ? "ups" : /^(\d{12}|\d{15}|\d{20})$/.test(t) ? "fedex" : /^\d{10,11}$|^JJD/.test(t) ? "dhl" : "usps"; };
   function pushState() {
@@ -654,342 +462,11 @@
       ${tx.length ? `<h3>Recent</h3><div class="list">${tx.map((x) => `<div class="item"><div class="grow"><div class="t">${esc(x.name)}</div><div class="sub">${esc(x.date)}${x.pending ? " · pending" : ""} · ${esc(x.account || "")}</div></div><div class="money" style="color:${x.amount < 0 ? "var(--good)" : "var(--text)"}">${x.amount < 0 ? "+" : "−"}${usd(Math.abs(x.amount))}</div></div>`).join("")}</div>` : ""}`;
   }
 
-  // ---------- Photo Vault: your own albums, uploaded from the phone ----------
-  const PV = { albums: null, album: null, photos: [], up: null };
-  const img = (p, s = "t") => `/vault/img/${p.id}?s=${s}&k=${p.k}`;
-  async function loadAlbums() {
-    try { const r = await api("vault"); PV.albums = r.albums; PV.total = r.total; } catch (e) { PV.albums = []; toast(e.message); }
-    if (["", "photos"].includes(route())) render();
-  }
-  async function openAlbum(id) {
-    PV.album = (PV.albums || []).find((a) => a.id === id) || { id, name: "" }; PV.photos = null; render(); window.scrollTo(0, 0);
-    try { const r = await api(`vault/albums/${id}/photos`); PV.album = { ...PV.album, ...r.album }; PV.photos = r.photos; } catch (e) { toast(e.message); PV.photos = []; }
-    render();
-  }
-  function pPhotos() {
-    if (PV.album) return pAlbum();
-    const head = top("Photo Vault", `<button class="btn ghost sm" data-act="pv-new">+ Album</button>`);
-    if (!PV.albums) { setTimeout(loadAlbums, 0); return head + `<div class="empty">Loading…</div>`; }
-    if (!PV.albums.length) return head + `<div class="card" style="text-align:center;padding:30px 18px"><div class="hero-num" style="font-size:28px">Start your vault</div>
-      <div class="sub" style="margin:8px 0 18px">Make an album, then add photos from your phone.</div><button class="btn" data-act="pv-new">Create first album</button></div>`;
-    return head + `<div class="pv-albums">${PV.albums.map((a, i) => `<button class="pv-album" data-act="pv-album" data-id="${a.id}" style="--d:${i * 60}ms">
-        <div class="pv-cover">${a.cover ? `<img loading="lazy" src="${img(a.cover)}" alt="">` : `<span>${svg("photo")}</span>`}</div>
-        <div class="pv-aname">${esc(a.name)}</div><div class="pv-acount">${a.count} photo${a.count === 1 ? "" : "s"}</div></button>`).join("")}</div>`;
-  }
-  function pAlbum() {
-    const a = PV.album, ph = PV.photos;
-    const head = `<div class="top"><button class="back" data-act="pv-back">‹ Albums</button><div style="flex:1"></div><button class="btn ghost sm" data-act="pv-amenu">Edit</button></div>
-      <h1 data-eyebrow="Photo Vault">${esc(a.name)}</h1>`;
-    const add = `<label class="btn pv-add">${svg("photo")} Add photos<input type="file" accept="image/*" multiple data-upload hidden></label>`;
-    const prog = PV.up ? `<div class="pv-prog"><i style="width:${Math.round((PV.up.done / PV.up.total) * 100)}%"></i><span>Uploading ${PV.up.done} of ${PV.up.total}…</span></div>` : "";
-    if (!ph) return head + add + `<div class="empty">Loading…</div>`;
-    return head + add + prog + (ph.length
-      ? `<div class="pv-grid">${ph.map((p, n) => `<button class="pv-ph" data-act="pv-open" data-id="${n}" style="--d:${Math.min(n, 30) * 18}ms"><img loading="lazy" src="${img(p)}" alt=""></button>`).join("")}</div>`
-      : `<div class="empty">No photos yet. Tap Add photos.</div>`);
-  }
-
-  // Resize on the phone before upload: full ≤2400px, thumb ≤480px (square crop), JPEG.
+  // Image helpers (used by Documents)
   function loadImage(file) {
     return new Promise((res, rej) => { const u = URL.createObjectURL(file), im = new Image(); im.onload = () => res({ im, u }); im.onerror = () => { URL.revokeObjectURL(u); rej(new Error("Couldn’t read " + file.name)); }; im.src = u; });
   }
   const toBlob = (c, q) => new Promise((r) => c.toBlob(r, "image/jpeg", q));
-  async function shrink(file) {
-    const { im, u } = await loadImage(file);
-    const W = im.naturalWidth, H = im.naturalHeight, k = Math.min(1, 2400 / Math.max(W, H));
-    const c = document.createElement("canvas"); c.width = Math.round(W * k); c.height = Math.round(H * k);
-    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
-    const full = await toBlob(c, 0.86);
-    const side = Math.min(W, H), t = document.createElement("canvas"); t.width = t.height = 480;
-    t.getContext("2d").drawImage(im, (W - side) / 2, (H - side) / 2, side, side, 0, 0, 480, 480);
-    const thumb = await toBlob(t, 0.78);
-    URL.revokeObjectURL(u);
-    return { full, thumb, w: c.width, h: c.height };
-  }
-  async function uploadFiles(files) {
-    files = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name));
-    if (!files.length || !PV.album) return;
-    PV.up = { done: 0, total: files.length }; render();
-    let failed = 0;
-    for (const f of files) {
-      try {
-        const r = await shrink(f), fd = new FormData();
-        fd.append("album", PV.album.id); fd.append("name", f.name); fd.append("w", r.w); fd.append("h", r.h); fd.append("takenAt", f.lastModified || Date.now());
-        fd.append("thumb", r.thumb, "t.jpg"); fd.append("full", r.full, "f.jpg");
-        const res = await fetch("/api/vault/upload", { method: "POST", headers: { authorization: "Bearer " + token }, body: fd });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.error || "Upload failed");
-        PV.photos = [d, ...(PV.photos || [])];
-      } catch (e) { failed++; console.error(e); }
-      PV.up.done++; render();
-    }
-    PV.up = null; render();
-    toast(failed ? `${files.length - failed} added · ${failed} failed` : `${files.length} photo${files.length === 1 ? "" : "s"} added`);
-    PV.albums = null; // refresh counts/covers next time
-  }
-  document.addEventListener("change", (e) => { if (e.target.matches("input[data-upload]")) { uploadFiles(e.target.files); e.target.value = ""; } });
-
-  function albumSheet(a) {
-    sheet(`<h2>${a ? "Edit album" : "New album"}</h2><form data-form="pv-album" data-id="${a?.id || ""}"><label>Name</label><input name="name" value="${esc(a?.name || "")}" placeholder="e.g. Wedding" required autofocus>
-      <div class="actions">${a ? `<button type="button" class="btn danger" data-act="pv-adel" data-id="${a.id}">Delete album</button>` : ""}<span class="sp"></span>
-      <button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn">${a ? "Save" : "Create"}</button></div></form>`);
-  }
-
-  // Full-screen viewer: swipe or arrows; set as cover, move or delete.
-  function pvView(n) {
-    const ph = PV.photos || [], p = ph[n]; if (!p) return;
-    let v = document.getElementById("pvview");
-    if (!v) {
-      v = document.createElement("div"); v.id = "pvview"; v.className = "pv-view"; document.body.appendChild(v);
-      let x0 = null;
-      v.addEventListener("touchstart", (e) => (x0 = e.touches[0].clientX), { passive: true });
-      v.addEventListener("touchend", (e) => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 50) pvView(+v.dataset.n + (dx < 0 ? 1 : -1)); }, { passive: true });
-      v.addEventListener("click", async (e) => {
-        const a = e.target.closest("[data-pv]")?.dataset.pv, i = +v.dataset.n, cur = (PV.photos || [])[i];
-        if (a === "close" || e.target === v) v.remove();
-        else if (a === "prev") pvView(i - 1);
-        else if (a === "next") pvView(i + 1);
-        else if (a === "cover" && cur) { await api(`vault/albums/${PV.album.id}`, { method: "PUT", body: { cover: cur.id } }); toast("Album cover set"); PV.albums = null; }
-        else if (a === "del" && cur) { if (!confirmDel()) return; await api(`vault/photos/${cur.id}`, { method: "DELETE" }); PV.photos.splice(i, 1); PV.albums = null; render(); if (!PV.photos.length) v.remove(); else pvView(Math.min(i, PV.photos.length - 1)); }
-        else if (a === "move" && cur) {
-          const others = (PV.albums || []).filter((x) => x.id !== PV.album.id);
-          if (!others.length) return toast("Make another album first");
-          v.querySelector(".pv-move").innerHTML = others.map((x) => `<button data-pv="to" data-id="${x.id}">${esc(x.name)}</button>`).join("");
-        } else if (a === "to" && cur) { await api(`vault/photos/${cur.id}`, { method: "PUT", body: { album: e.target.dataset.id } }); PV.photos.splice(i, 1); PV.albums = null; toast("Moved"); render(); if (!PV.photos.length) v.remove(); else pvView(Math.min(i, PV.photos.length - 1)); }
-      });
-    }
-    v.dataset.n = n;
-    const when = p.takenAt ? new Date(p.takenAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : "";
-    v.innerHTML = `<img src="${img(p, "f")}" alt="">
-      <div class="pv-bar"><span>${esc(when)}</span><span>${n + 1} / ${ph.length}</span></div>
-      <div class="pv-tools"><button data-pv="cover">Set cover</button><button data-pv="move">Move</button><button data-pv="del" class="bad">Delete</button></div><div class="pv-move"></div>
-      <button class="pv-x" data-pv="close">×</button>${n > 0 ? '<button class="pv-nav l" data-pv="prev">‹</button>' : ""}${n < ph.length - 1 ? '<button class="pv-nav r" data-pv="next">›</button>' : ""}`;
-  }
-
-  // ---------- Gun Vault: the Safe Ledger, inside Life ----------
-  const GV = { data: null, tab: "firearms", open: {}, serial: {}, importing: false, up: null };
-  const GVC = [["firearms", "Firearms"], ["nfa", "NFA"], ["mags", "Mags"], ["spares", "Spares"], ["gear", "Gear"]];
-  const gvFile = (id, s = "t") => `/vault/file/${id}?s=${s}&k=${GV.data?.keys?.[id] || ""}`;
-  const sumP = (p) => (p || []).reduce((a, x) => a + (+x.price || 0), 0);
-  const cwT = (o) => sumP(o.customWork);
-  const GVAL = {
-    firearms: (o) => sumP(o.parts) + cwT(o),
-    nfa: (o) => (+o.price || 0) + sumP(o.accessories) + cwT(o),
-    mags: (o) => (+o.price || 0) * Math.max(0, +o.qty || 0) + (o.bases || []).filter((b) => b?.name).reduce((a, b) => a + (+b.price || 0) * (+b.qty || 0), 0),
-    spares: (o) => (+o.price || 0) + sumP(o.parts),
-    gear: (o) => (+o.price || 0) * Math.max(1, +o.qty || 1),
-  };
-  const DOCS = ["Serial", "Receipt", "Tax Stamp", "Approved Form", "Document"];
-  const coverOf = (o) => { const p = o.photos || []; return p.find((x) => x.id === o.cover && x.type !== "pdf") || p.find((x) => x.type !== "pdf" && !DOCS.includes(x.label)) || p.find((x) => x.type !== "pdf") || (o.img ? { id: o.img } : null) || ((o.parts || []).find((x) => x.img) ? { id: o.parts.find((x) => x.img).img } : null) || ((o.accessories || []).find((x) => x.img) ? { id: o.accessories.find((x) => x.img).img } : null); };
-  const gvTotals = () => { const d = GV.data; if (!d || d.error) return null; const t = {}; let all = 0; for (const [c] of GVC) { t[c] = (d[c] || []).reduce((a, o) => a + GVAL[c](o), 0); all += t[c]; } return { ...t, all }; };
-  const magCount = () => (GV.data?.mags || []).reduce((a, m) => a + (+m.qty || 0), 0);
-
-  async function loadGV() {
-    try { GV.data = await api("gv"); } catch (e) { if (e.message !== "signin") GV.data = GV.data || { error: e.message }; }
-    if (GV.data?.importing) runImport();
-    if (["", "guns"].includes(route())) render();
-  }
-  async function runImport() {
-    if (GV.importing) return;
-    GV.importing = { left: null };
-    try {
-      for (let i = 0; i < 40; i++) {
-        const r = await api("/gv-import", { method: "POST" });
-        if (!r.ok) throw new Error(r.error || "Import stopped");
-        GV.importing = { left: r.left, total: r.total };
-        if (route() === "guns") render();
-        if (!r.left) break;
-      }
-      GV.importing = false; GV.data = await api("gv"); toast("Safe Ledger imported");
-    } catch (e) { GV.importing = false; if (e.message !== "signin") toast(e.message); }
-    if (["", "guns"].includes(route())) render();
-  }
-  const gvFind = (col, id) => (GV.data?.[col] || []).find((x) => x.id === id);
-  const firearmName = (id) => gvFind("firearms", id)?.name || "";
-
-  function pGuns() {
-    const head = top("Gun Vault", GV.data && !GV.data.error ? `<button class="btn ghost sm" data-act="gv-new">+ Add</button>` : "").replace(/<h1 [^>]*>Gun Vault<\/h1>/, GV.data && !GV.data.error ? "" : "$&");
-    if (!GV.data) { setTimeout(loadGV, 0); return head + `<div class="empty">Loading…</div>`; }
-    if (GV.data.error) return head + `<div class="empty">${esc(GV.data.error)}</div>`;
-    const t = gvTotals(), d = GV.data, imp = GV.importing;
-    const banner = imp ? `<div class="pv-prog"><i style="width:${imp.total ? Math.round(((imp.total - imp.left) / imp.total) * 100) : 4}%"></i><span>Bringing in your Safe Ledger${imp.total ? ` · ${imp.total - imp.left} of ${imp.total} files` : "…"}</span></div>` : "";
-    const sum = `<section class="gv-hero"><picture><source srcset="/gv-hero.webp?v=4" type="image/webp"><img src="/gv-hero.jpg?v=4" alt="" draggable="false"></picture><div class="gv-hero-txt"><div><div class="gv-eb">Safe Ledger</div><div class="gv-title">Gun Vault</div></div><div><div class="lbl" style="color:var(--gold);text-align:right;font-size:9.5px">Collection value</div><div class="hero-num"><span data-count="${Math.round(t.all)}" data-fmt="usd">${usd(t.all, false)}</span></div></div></div>
-      </section>
-      <div class="lux gv-sum" style="--i:0"><div class="cols" style="margin:0;padding:0;border:0"><div><div class="lbl">Firearms</div><div class="v">${d.firearms.length} · ${usd(t.firearms, false)}</div></div>
-      <div><div class="lbl">NFA</div><div class="v">${d.nfa.length} · ${usd(t.nfa, false)}</div></div>
-      <div><div class="lbl">Mags</div><div class="v">${magCount()} · ${usd(t.mags, false)}</div></div></div></div>`;
-    const col = GV.tab, items = d[col] || [];
-    const seg = `<div class="seg gv-seg">${GVC.map(([c, n]) => `<button class="${c === col ? "on" : ""}" data-act="gv-tab" data-id="${c}">${n}</button>`).join("")}</div>`;
-    const sub = `<div class="gv-tot"><span>${items.length} ${GVC.find(([c]) => c === col)[1].toLowerCase()}${col === "mags" ? ` · ${magCount()} total` : ""}</span><span>${usd(t[col], false)}</span></div>`;
-    return head + sum + banner + seg + sub + (items.length ? `<div class="gv-list">${items.map((o, i) => gvCard(col, o, i)).join("")}</div>` : `<div class="empty">${imp ? "Importing…" : "Nothing here yet."}</div>`);
-  }
-
-  function gvSub(col, o) {
-    if (col === "firearms") return [o.caliber, o.type].filter(Boolean).join(" · ");
-    if (col === "nfa") return [o.itemType, o.caliber, o.form].filter(Boolean).join(" · ");
-    if (col === "mags") return [o.caliber, o.capacity ? o.capacity + " rd" : "", `×${+o.qty || 0}`].filter(Boolean).join(" · ");
-    return [o.category, o.qty > 1 ? `×${o.qty}` : ""].filter(Boolean).join(" · ");
-  }
-  const kv = (k, v) => (v === "" || v == null ? "" : `<div class="gv-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`);
-  const lines = (title, arr, fmt) => (arr && arr.length ? `<div class="gv-sec">${title}</div><div class="gv-lines">${arr.map(fmt).join("")}</div>` : "");
-  const partLine = (x) => `<div class="gv-line">${x.img && GV.data.keys[x.img] ? `<img src="${gvFile(x.img)}" alt="" loading="lazy">` : ""}<span class="grow">${esc(x.name)}${x.mtype || x.thread ? `<small>${esc([x.mtype, x.thread].filter(Boolean).join(" · "))}</small>` : ""}</span><b>${x.price ? usd(x.price) : "—"}</b></div>`;
-
-  function gvCard(col, o, i) {
-    const key = col + "/" + o.id, open = GV.open[key], c = coverOf(o), val = GVAL[col](o);
-    let body = "";
-    if (open) {
-      const ph = o.photos || [];
-      const strip = `<div class="gv-strip">${ph.map((p, n) => p.type === "pdf"
-        ? `<a class="gv-ph pdf" href="${gvFile(p.id, "f")}" target="_blank" rel="noopener"><span>PDF</span><small>${esc(p.label || "Document")}</small></a>`
-        : `<button class="gv-ph" data-act="gv-view" data-id="${key}|${n}"><img src="${gvFile(p.id)}" alt="" loading="lazy"><small>${esc(p.label || "")}</small></button>`).join("")}
-        <label class="gv-ph add">${GV.up === key ? "<span>Uploading…</span>" : `<span>+</span><small>Photo / PDF</small>`}<input type="file" accept="image/*,application/pdf" multiple data-gvupload="${key}" hidden></label></div>`;
-      const serial = o.serial ? `<button class="gv-serial" data-act="gv-serial" data-id="${key}"><span>Serial</span><b>${GV.serial[key] ? esc(o.serial) : "•••• tap to show"}</b></button>` : "";
-      const sp = o.specs || {};
-      const specs = Object.keys(sp).length ? `<div class="gv-sec">Specs</div><div class="gv-grid">${Object.entries(sp).filter(([, v]) => v).map(([k, v]) => kv(k.replace(/^oal$/, "length").replace(/^msrp$/, "MSRP").replace(/^sku$/, "SKU"), v)).join("")}</div>` : "";
-      let facts = "";
-      if (col === "firearms") facts = kv("Purchased", o.purchaseDate) + kv("From", o.purchasedFrom) + kv("Serial source", o.serialFrom);
-      if (col === "nfa") {
-        const host = o.hostId ? `<button class="gv-link" data-act="gv-goto" data-id="firearms/${esc(o.hostId)}">On ${esc(firearmName(o.hostId) || o.hostId)} ›</button>` : "";
-        facts = `<div class="gv-row"><span class="pill ${/approv/i.test(o.status) ? "good" : "warn"}">${esc(o.status || "Pending")}</span>${host}</div>` + kv("Make", o.make) + kv("Model", o.model) + kv("Price", o.price ? usd(o.price) : "") + kv("Submitted", o.submitted) + kv("Approved", o.approved) + kv("Form #", o.formNumber) + kv("Owner", o.owner) + kv("From", o.purchasedFrom);
-      }
-      if (col === "mags") {
-        const fits = (o.fits || []).map((f) => `<button class="gv-link" data-act="gv-goto" data-id="firearms/${esc(f)}">${esc(firearmName(f) || f)}</button>`).join("");
-        facts = kv("Make", o.make) + kv("Capacity", o.capacity) + kv("Quantity", o.qty) + kv("Each", o.price ? usd(o.price) : "") + (fits ? `<div class="gv-sec">Fits</div><div class="gv-row wrap">${fits}</div>` : "");
-      }
-      if (col === "spares") facts = kv("Category", o.category) + kv("Price", o.price ? usd(o.price) : "") + kv("Type", o.mtype) + kv("Thread", o.thread);
-      if (col === "gear") facts = kv("Category", o.category) + kv("Quantity", o.qty) + kv("Each", o.price ? usd(o.price) : "");
-      const cans = col === "firearms" ? (GV.data.nfa || []).filter((n) => n.hostId === o.id) : [];
-      body = `<div class="gv-body">${strip}${serial}<div class="gv-facts">${facts}</div>
-        ${cans.length ? `<div class="gv-sec">NFA on this gun</div><div class="gv-row wrap">${cans.map((n) => `<button class="gv-link" data-act="gv-goto" data-id="nfa/${esc(n.id)}">${esc(n.name)} ›</button>`).join("")}</div>` : ""}
-        ${lines(col === "nfa" ? "Accessories" : "Build", col === "nfa" ? o.accessories : o.parts, partLine)}
-        ${lines("Custom work", o.customWork, (x) => `<div class="gv-line"><span class="grow">${esc(x.type || "Work")}${x.details ? " · " + esc(x.details) : ""}<small>${esc([x.vendor, x.date].filter(Boolean).join(" · "))}</small></span><b>${usd(x.price)}</b></div>`)}
-        ${lines("Base pads", (o.bases || []).filter((b) => b?.name), (b) => `<div class="gv-line"><span class="grow">${esc(b.name)}${b.plus ? ` <small>+${esc(b.plus)} rounds · ×${esc(b.qty)}</small>` : ""}</span><b>${usd((+b.price || 0) * (+b.qty || 0))}</b></div>`)}
-        ${specs}${o.notes ? `<div class="gv-sec">Notes</div><div class="gv-notes">${esc(o.notes)}</div>` : ""}
-        <div class="gv-acts"><button class="btn ghost sm" data-act="gv-edit" data-id="${key}">Edit</button></div></div>`;
-    }
-    return `<div class="gv-card ${open ? "open" : ""}" id="gv-${esc(o.id)}" style="--d:${Math.min(i, 20) * 45}ms">
-      <button class="gv-head" data-act="gv-open" data-id="${key}"><span class="gv-thumb">${c && GV.data.keys[c.id] ? `<img src="${gvFile(c.id)}" alt="" loading="lazy">` : svg("shield")}</span>
-      <span class="grow"><span class="gv-name">${esc(o.name)}</span><span class="gv-meta">${esc(gvSub(col, o))}</span></span><span class="gv-val">${val ? usd(val, false) : ""}</span></button>${body}</div>`;
-  }
-
-  // Full-screen photo viewer for one item's pictures (PDFs open in a new tab).
-  function gvView(key, n) {
-    const [col, id] = key.split("/"), o = gvFind(col, id); if (!o) return;
-    const ph = (o.photos || []).map((p, i) => ({ ...p, i })).filter((p) => p.type !== "pdf");
-    let k = ph.findIndex((p) => p.i === n); if (k < 0) k = 0;
-    const p = ph[k]; if (!p) return;
-    let v = document.getElementById("gvview");
-    if (!v) {
-      v = document.createElement("div"); v.id = "gvview"; v.className = "pv-view"; document.body.appendChild(v);
-      let x0 = null;
-      v.addEventListener("touchstart", (e) => (x0 = e.touches[0].clientX), { passive: true });
-      v.addEventListener("touchend", (e) => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1); }, { passive: true });
-      const step = (d) => { const o2 = gvFind(...v.dataset.key.split("/")); const l = (o2.photos || []).map((p, i) => ({ ...p, i })).filter((p) => p.type !== "pdf"); const j = l.findIndex((p) => p.i === +v.dataset.n) + d; if (l[j]) gvView(v.dataset.key, l[j].i); };
-      v.addEventListener("click", async (e) => {
-        const a = e.target.closest("[data-pv]")?.dataset.pv;
-        if (a === "close" || e.target === v) v.remove();
-        else if (a === "prev") step(-1); else if (a === "next") step(1);
-        else if (a === "cover") { const [c2, i2] = v.dataset.key.split("/"), o2 = gvFind(c2, i2); const ph2 = o2.photos[+v.dataset.n]; await gvSave(c2, { ...o2, cover: ph2.id }); toast("Cover set"); }
-        else if (a === "del") { if (!confirmDel()) return; const [c2, i2] = v.dataset.key.split("/"), o2 = gvFind(c2, i2); const photos = o2.photos.filter((_, j) => j !== +v.dataset.n); await gvSave(c2, { ...o2, photos }); v.remove(); toast("Removed"); }
-      });
-    }
-    v.dataset.key = key; v.dataset.n = p.i;
-    v.innerHTML = `<img src="${gvFile(p.id, "f")}" alt="">
-      <div class="pv-bar"><span>${esc(o.name)} · ${esc(p.label || "Photo")}</span><span>${k + 1} / ${ph.length}</span></div>
-      <div class="pv-tools"><button data-pv="cover">Set cover</button><button data-pv="del" class="bad">Remove</button></div>
-      <button class="pv-x" data-pv="close">×</button>${k > 0 ? '<button class="pv-nav l" data-pv="prev">‹</button>' : ""}${k < ph.length - 1 ? '<button class="pv-nav r" data-pv="next">›</button>' : ""}`;
-  }
-
-  async function gvSave(col, rec) {
-    const { _keys, ...body } = rec;
-    const r = rec.id && gvFind(col, rec.id) ? await api(`gv/${col}/${encodeURIComponent(rec.id)}`, { method: "PUT", body }) : await api(`gv/${col}`, { method: "POST", body });
-    if (r._keys) Object.assign(GV.data.keys, r._keys);
-    delete r._keys;
-    const list = GV.data[col], i = list.findIndex((x) => x.id === r.id);
-    i >= 0 ? (list[i] = r) : list.push(r);
-    render();
-    return r;
-  }
-
-  // Photos and PDFs added from the phone. Photos are resized first (full ≤2400px, thumb ≤640px).
-  async function gvShrink(file) {
-    const { im, u } = await loadImage(file);
-    const out = async (max, q) => { const W = im.naturalWidth, H = im.naturalHeight, k = Math.min(1, max / Math.max(W, H)), c = document.createElement("canvas"); c.width = Math.round(W * k); c.height = Math.round(H * k); c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); return toBlob(c, q); };
-    const full = await out(2400, 0.86), thumb = await out(640, 0.8);
-    URL.revokeObjectURL(u);
-    return { full, thumb };
-  }
-  async function gvUpload(key, list) {
-    const [col, id] = key.split("/");
-    list = [...list]; if (!list.length) return;
-    GV.up = key; render();
-    const added = [];
-    for (const f of list) {
-      try {
-        const fd = new FormData(), pdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name);
-        if (pdf) fd.append("file", f, f.name);
-        else { const r = await gvShrink(f); fd.append("file", r.full, "f.jpg"); fd.append("thumb", r.thumb, "t.jpg"); }
-        const res = await fetch("/api/gv/file", { method: "POST", headers: { authorization: "Bearer " + token }, body: fd });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.error || "Upload failed");
-        GV.data.keys[d.id] = d.k;
-        added.push({ id: d.id, type: d.type, label: pdf ? f.name.replace(/\.pdf$/i, "").slice(0, 40) || "Document" : "Photo", added: todayKey() });
-      } catch (e) { toast(e.message); }
-    }
-    GV.up = null;
-    const o = gvFind(col, id);
-    if (o && added.length) { await gvSave(col, { ...o, photos: [...(o.photos || []), ...added] }); toast(`${added.length} added`); } else render();
-  }
-  document.addEventListener("change", (e) => { if (e.target.matches("input[data-gvupload]")) { gvUpload(e.target.dataset.gvupload, e.target.files); e.target.value = ""; } });
-
-  // Edit / add sheet. Lists (parts, accessories, base pads, custom work) are rows you can add to or remove.
-  const ROWS = {
-    parts: [["name", "Part", "grow"], ["price", "$", "num"]],
-    accessories: [["name", "Accessory", "grow"], ["price", "$", "num"]],
-    bases: [["name", "Base pad", "grow"], ["plus", "+rds", "num"], ["qty", "Qty", "num"], ["price", "$ ea", "num"]],
-    customWork: [["type", "Work", "grow"], ["vendor", "Vendor", "grow"], ["price", "$", "num"]],
-  };
-  const rowHTML = (list, x = {}) => `<div class="gv-er" data-list="${list}">${ROWS[list].map(([f, ph, cls]) => `<input name="${list}.${f}" placeholder="${ph}" value="${esc(x[f] ?? "")}" class="${cls}" ${cls === "num" ? 'inputmode="decimal"' : ""}>`).join("")}<button type="button" class="gv-x" data-act="gv-rmrow">×</button></div>`;
-  const rowsBlock = (list, title, arr) => `<label>${title}</label><div class="gv-rows" data-rows="${list}">${(arr || []).map((x) => rowHTML(list, x)).join("")}</div><button type="button" class="btn ghost sm" data-act="gv-addrow" data-id="${list}">+ Add ${title.toLowerCase().replace(/s$/, "")}</button>`;
-  const FIELDS = {
-    firearms: [["name", "Name"], ["type", "Type"], ["caliber", "Caliber"], ["serial", "Serial"], ["purchaseDate", "Purchased", "date"], ["purchasedFrom", "From"]],
-    nfa: [["name", "Name"], ["itemType", "Item"], ["make", "Make"], ["model", "Model"], ["caliber", "Caliber"], ["serial", "Serial"], ["price", "Price", "num"], ["form", "Form"], ["status", "Status"], ["submitted", "Submitted", "date"], ["approved", "Approved", "date"], ["formNumber", "Form #"], ["owner", "Owner"], ["purchasedFrom", "From"]],
-    mags: [["name", "Name"], ["make", "Make"], ["caliber", "Caliber"], ["capacity", "Capacity", "num"], ["qty", "Quantity", "num"], ["price", "Price each", "num"]],
-    spares: [["name", "Name"], ["category", "Category"], ["serial", "Serial"], ["price", "Price", "num"]],
-    gear: [["name", "Name"], ["category", "Category"], ["qty", "Quantity", "num"], ["price", "Price each", "num"]],
-  };
-  const LISTS = { firearms: [["parts", "Parts"], ["customWork", "Custom work"]], nfa: [["accessories", "Accessories"]], mags: [["bases", "Base pads"]], spares: [["parts", "Parts"]], gear: [] };
-  function gvEdit(col, o = {}) {
-    const f = FIELDS[col].map(([k, l, t]) => `<div class="gv-ef"><label>${l}</label><input name="${k}" value="${esc(o[k] ?? "")}" ${t === "date" ? 'type="date"' : t === "num" ? 'inputmode="decimal"' : ""} ${k === "name" ? "required" : ""}></div>`).join("");
-    const host = col === "nfa" ? `<div class="gv-ef"><label>Mounted on</label><select name="hostId"><option value="">—</option>${GV.data.firearms.map((g) => `<option value="${esc(g.id)}" ${g.id === o.hostId ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></div>` : "";
-    const fits = col === "mags" ? `<label>Fits</label><div class="gv-fits">${GV.data.firearms.map((g) => `<label><input type="checkbox" name="fits" value="${esc(g.id)}" ${(o.fits || []).includes(g.id) ? "checked" : ""}> ${esc(g.name)}</label>`).join("")}</div>` : "";
-    const photos = (o.photos || []).length ? `<label>Photos & documents</label><div class="gv-rows">${o.photos.map((p, n) => `<div class="gv-er"><input name="plabel.${n}" value="${esc(p.label || "")}" class="grow" placeholder="Label"><span class="gv-ptype">${p.type === "pdf" ? "PDF" : "Photo"}</span><label class="gv-rm"><input type="checkbox" name="pdel.${n}"> Remove</label></div>`).join("")}</div>` : "";
-    sheet(`<h2>${o.id ? "Edit" : "Add"} ${esc(GVC.find(([c]) => c === col)[1].replace(/s$/, "").replace("NFA", "NFA item").toLowerCase().replace("nfa item", "NFA item"))}</h2>
-      <form data-form="gv-save" data-id="${col}/${esc(o.id || "")}"><div class="gv-efs">${f}${host}</div>${fits}
-      ${LISTS[col].map(([l, t]) => rowsBlock(l, t, o[l])).join("")}
-      <label>Notes</label><textarea name="notes">${esc(o.notes || "")}</textarea>${photos}
-      <div class="actions">${o.id ? `<button type="button" class="btn danger" data-act="gv-del" data-id="${col}/${esc(o.id)}">Delete</button>` : ""}<span class="sp"></span>
-      <button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn">Save</button></div></form>`);
-  }
-  async function gvSubmit(f) {
-    const [col, id] = f.dataset.id.split("/"), o = (id && gvFind(col, id)) || {}, fd = new FormData(f);
-    const rec = { ...o };
-    for (const [k, , t] of FIELDS[col]) { const v = String(fd.get(k) ?? "").trim(); rec[k] = t === "num" ? (v === "" ? "" : +v.replace(/[$,]/g, "") || 0) : v; }
-    if (col === "nfa") rec.hostId = fd.get("hostId") || "";
-    if (col === "mags") rec.fits = fd.getAll("fits");
-    for (const [l] of LISTS[col]) {
-      const old = o[l] || [];
-      rec[l] = [...f.querySelectorAll(`[data-rows="${l}"] .gv-er`)].map((row, n) => {
-        const x = { ...(old[n] || {}) };
-        ROWS[l].forEach(([k, , cls]) => { const v = row.querySelector(`[name="${l}.${k}"]`).value.trim(); x[k] = cls === "num" ? (v === "" ? 0 : +v.replace(/[$,]/g, "") || 0) : v; });
-        return x;
-      }).filter((x) => x.name || x.type);
-    }
-    rec.notes = String(fd.get("notes") || "");
-    if (o.photos) rec.photos = o.photos.map((p, n) => ({ ...p, label: String(fd.get("plabel." + n) ?? p.label) })).filter((_, n) => !fd.get("pdel." + n));
-    const r = await gvSave(col, rec);
-    GV.open[col + "/" + r.id] = true;
-    closeSheet(); render();
-  }
 
   // ---------- Passwords: encrypted on this phone with your master password; the server only stores ciphertext ----------
   const PW = { key: null, vault: null, meta: null, q: "", cat: "", reveal: {}, err: "", busy: false, timer: 0 };
@@ -1247,102 +724,10 @@
   async function pwAutoCats(force) { let n = 0; for (const x of PW.vault.items) if (!x.cat) { x.cat = pwCatGuess(x); n++; } if (n || force) await pwPersist().catch((e) => toast(e.message)); return n; }
   const newPwId = () => b64e(crypto.getRandomValues(new Uint8Array(9))).replace(/[+/=]/g, "x");
 
-  // ---------- Calendar ----------
-  const KIND = { work: ["Work", "#d4af37"], med: ["Medication", "#6fd58f"], appt: ["Appointment", "#8fb8ff"], personal: ["Personal", "#e7a6ff"], bill: ["Bill", "#ff9a6b"], other: ["Other", "#bdb39b"] };
-  const REMS = [[0, "At time"], [15, "15 min"], [30, "30 min"], [60, "1 hour"], [120, "2 hours"], [1440, "24 hours"], [2880, "2 days"], [10080, "1 week"]];
-  const REP = [["none", "Doesn’t repeat"], ["daily", "Every day"], ["weekdays", "Weekdays"], ["days", "Specific days of the week"], ["weekly", "Every week"], ["biweekly", "Every 2 weeks"], ["monthly", "Every month"], ["yearly", "Every year"]];
-  const CAL = { month: null, sel: null };
+  // ---------- Date helpers ----------
   const dkey = (t) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
   const dAdd = (d, n) => { const t = new Date(d + "T12:00:00"); t.setDate(t.getDate() + n); return dkey(t); };
-  const dDow = (d) => new Date(d + "T12:00:00").getDay();
-  function occOn(ev, d) {
-    if (!ev.date || d < ev.date || (ev.until && d > ev.until)) return false;
-    switch (ev.repeat) {
-      case "daily": return true;
-      case "weekdays": { const w = dDow(d); return w > 0 && w < 6; }
-      case "days": return (ev.days || []).includes(dDow(d));
-      case "weekly": return dDow(d) === dDow(ev.date);
-      case "biweekly": return dDow(d) === dDow(ev.date) && Math.round((new Date(d + "T12:00:00") - new Date(ev.date + "T12:00:00")) / 864e5) % 14 === 0;
-      case "monthly": return d.slice(8) === ev.date.slice(8);
-      case "yearly": return d.slice(5) === ev.date.slice(5);
-      default: return d === ev.date;
-    }
-  }
-  const evOn = (d) => (D.events || []).filter((e) => occOn(e, d)).sort((a, b) => (a.time || "00:00").localeCompare(b.time || "00:00"));
   const clk = (t) => { if (!t) return "All day"; const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
-  const dayLabel = (d) => { const t = todayKey(); if (d === t) return "Today"; if (d === dAdd(t, 1)) return "Tomorrow"; if (d === dAdd(t, -1)) return "Yesterday"; return new Date(d + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }); };
-  function upcoming(n = 3, days = 21) {
-    const out = [], now = new Date(), t = todayKey(), hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    for (let i = 0; i <= days && out.length < n; i++) { const d = dAdd(t, i); for (const e of evOn(d)) { if (i === 0 && e.time && (e.end || e.time) < hm) continue; if ((e.done || []).includes(d) || out.some(([, x]) => x.id === e.id)) continue; out.push([d, e]); if (out.length >= n) break; } }
-    return out;
-  }
-  const evRow = (d, e) => { const done = (e.done || []).includes(d), [kn, kc] = KIND[e.kind] || KIND.other;
-    return `<div class="item cal-ev ${done ? "done" : ""}" data-act="ev-open" data-id="${e.id}|${d}"><span class="cal-bar" style="background:${kc}"></span>
-      <div class="cal-time">${clk(e.time)}${e.end ? `<small>${clk(e.end)}</small>` : ""}</div>
-      <div class="grow"><div class="t">${esc(e.title)}</div><div class="sub">${esc(kn)}${e.location ? " · " + esc(e.location) : ""}${e.repeat !== "none" ? " · ↻" : ""}${(e.reminders || []).length ? " · 🔔" : ""}</div></div>
-      ${e.kind === "med" ? `<button class="btn ${done ? "" : "ghost"} sm" data-act="ev-done" data-id="${e.id}|${d}">${done ? "✓ Taken" : "Taken"}</button>` : ""}</div>`; };
-
-  function pCal() {
-    const t = todayKey(); CAL.sel = CAL.sel || t; CAL.month = CAL.month || t.slice(0, 7);
-    const head = top("Calendar", `<button class="btn ghost sm" data-act="ev-new">+ Add</button>`);
-    const [y, m] = CAL.month.split("-").map(Number), first = new Date(y, m - 1, 1), start = dAdd(dkey(first), -first.getDay());
-    const title = first.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-    let cells = "";
-    for (let i = 0; i < 42; i++) {
-      const d = dAdd(start, i), evs = evOn(d), inM = d.slice(0, 7) === CAL.month;
-      if (i === 35 && !inM) break;
-      cells += `<button class="cal-d ${inM ? "" : "out"} ${d === t ? "today" : ""} ${d === CAL.sel ? "sel" : ""}" data-act="cal-day" data-id="${d}"><span>${+d.slice(8)}</span><i>${[...new Set(evs.map((e) => e.kind))].slice(0, 3).map((k) => `<b style="background:${(KIND[k] || KIND.other)[1]}"></b>`).join("")}</i></button>`;
-    }
-    const grid = `<div class="lux cal-card" style="--i:0"><div class="cal-top"><button class="icon" data-act="cal-mo" data-id="-1">‹</button><div class="cal-mo">${title}</div><button class="icon" data-act="cal-mo" data-id="1">›</button></div>
-      <div class="cal-w">${["S", "M", "T", "W", "T", "F", "S"].map((x) => `<span>${x}</span>`).join("")}</div><div class="cal-g">${cells}</div>
-      ${CAL.month !== t.slice(0, 7) || CAL.sel !== t ? `<button class="cal-today" data-act="cal-day" data-id="${t}">Back to today</button>` : ""}</div>`;
-    const evs = evOn(CAL.sel);
-    const day = `<h3 class="pw-h" style="margin-top:20px">${esc(dayLabel(CAL.sel))} <span>${evs.length || ""}</span></h3>${evs.length ? `<div class="list">${evs.map((e) => evRow(CAL.sel, e)).join("")}</div>` : `<div class="empty" style="padding:18px">Nothing scheduled. <button class="icon" data-act="ev-new" style="color:var(--gold2);font-size:15px">Add something</button></div>`}`;
-    const up = upcoming(6, 30).filter(([d]) => d !== CAL.sel);
-    const next = up.length ? `<h3 class="pw-h">Coming up</h3><div class="list">${up.map(([d, e]) => evRow(d, e).replace('<div class="cal-time">', `<div class="cal-time"><small class="cal-when">${esc(dayLabel(d).replace(/^(\w+day), /, ""))}</small>`)).join("")}</div>` : "";
-    const perm = typeof Notification !== "undefined" ? Notification.permission : "default";
-    const alerts = perm === "granted" ? "" : `<div class="card" style="margin-top:16px"><div class="row"><div class="grow"><div style="font-weight:600">Reminders on this phone</div><div class="sub">${pushState()}</div></div><button class="btn sm" data-act="push-on">Turn on</button></div></div>`;
-    return head + grid + day + next + alerts;
-  }
-
-  function evForm(e = {}, d) {
-    const r = e.reminders || [0, 1440];
-    sheet(`<h2>${e.id ? "Edit" : "New"} event</h2><form data-form="ev-save" data-id="${e.id || ""}">
-      <label>Title</label><input name="title" value="${esc(e.title)}" placeholder="e.g. District meeting, Take meds" required>
-      <label>Type</label><div class="cal-kinds">${Object.entries(KIND).map(([k, [n, c]]) => `<label class="cal-kind"><input type="radio" name="kind" value="${k}" ${(e.kind || "work") === k ? "checked" : ""}><span style="--c:${c}">${n}</span></label>`).join("")}</div>
-      <label>${e.repeat && e.repeat !== "none" ? "Starts" : "Date"}</label><input type="date" name="date" value="${esc(e.date || d || todayKey())}" required>
-      <div class="cal-2"><div><label>Start time</label><input type="time" name="time" value="${esc(e.time || "")}"></div><div><label>End time</label><input type="time" name="end" value="${esc(e.end || "")}"></div></div>
-      <div class="sub" style="margin:4px 0 2px">Leave Start empty for an all-day item (reminders go at 9 AM).</div>
-      <label>Repeat</label><select name="repeat">${REP.map(([k, n]) => `<option value="${k}" ${(e.repeat || "none") === k ? "selected" : ""}>${n}</option>`).join("")}</select>
-      <div class="cal-days" ${(e.repeat || "none") === "days" ? "" : "hidden"}>${["S", "M", "T", "W", "T", "F", "S"].map((n, i) => `<label class="cal-rem cal-dw"><input type="checkbox" name="dw" value="${i}" ${(e.days || [new Date((e.date || d || todayKey()) + "T12:00:00").getDay()]).includes(i) ? "checked" : ""}><span>${n}</span></label>`).join("")}</div>
-      <div class="cal-until" ${(e.repeat || "none") === "none" ? "hidden" : ""}><label>Ends (optional)</label><input type="date" name="until" value="${esc(e.until || "")}"></div>
-      <label>Remind me</label><div class="cal-rems">${REMS.map(([v, n]) => `<label class="cal-rem"><input type="checkbox" name="rem" value="${v}" ${r.includes(v) ? "checked" : ""}><span>${n}</span></label>`).join("")}</div>
-      <label>Location</label><input name="location" value="${esc(e.location || "")}">
-      <label>Notes</label><textarea name="notes">${esc(e.notes || "")}</textarea>
-      <div class="actions">${e.id ? `<button type="button" class="btn danger" data-act="ev-del" data-id="${e.id}">Delete</button>` : ""}<span class="sp"></span><button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn">Save</button></div></form>`);
-    const F = document.querySelector('form[data-form="ev-save"]');
-    const sync = () => { F.querySelector(".cal-days").hidden = F.repeat.value !== "days"; F.querySelector(".cal-until").hidden = F.repeat.value === "none"; };
-    F.repeat.addEventListener("change", sync);
-    F.querySelectorAll("[name=kind]").forEach((x) => x.addEventListener("change", () => { if (x.value === "med" && !e.id) { F.repeat.value = "daily"; F.querySelectorAll("[name=rem]").forEach((c) => (c.checked = c.value === "0")); sync(); } }));
-  }
-  function evOpen(id, d) {
-    const e = (D.events || []).find((x) => x.id === id); if (!e) return;
-    const [kn, kc] = KIND[e.kind] || KIND.other, done = (e.done || []).includes(d);
-    const rem = (e.reminders || []).map((v) => (REMS.find(([x]) => x === v) || [, v + " min"])[1]).join(", ") || "None";
-    sheet(`<div class="cal-dh"><span class="cal-bar" style="background:${kc}"></span><div><h2 style="margin:0">${esc(e.title)}</h2><div class="sub">${esc(kn)}</div></div></div>
-      <div class="gv-kv"><span>When</span><b>${esc(dayLabel(d))} · ${clk(e.time)}${e.end ? "–" + clk(e.end) : ""}</b></div>
-      ${e.repeat !== "none" ? `<div class="gv-kv"><span>Repeats</span><b>${esc(e.repeat === "days" ? "Every " + (e.days || []).map((x) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][x]).join(", ") : REP.find(([k]) => k === e.repeat)[1])}${e.until ? " until " + esc(e.until) : ""}</b></div>` : ""}
-      <div class="gv-kv"><span>Reminders</span><b>${esc(rem)}</b></div>
-      ${e.location ? `<div class="gv-kv"><span>Where</span><b><a href="https://maps.apple.com/?q=${encodeURIComponent(e.location)}" target="_blank" rel="noopener" style="color:var(--gold2)">${esc(e.location)}</a></b></div>` : ""}
-      ${e.notes ? `<div class="gv-notes" style="margin-top:12px">${esc(e.notes)}</div>` : ""}
-      <div class="actions">${e.kind === "med" ? `<button class="btn ${done ? "" : "ghost"}" data-act="ev-done" data-id="${e.id}|${d}">${done ? "✓ Taken" : "Mark taken"}</button>` : ""}${e.repeat !== "none" ? `<button class="btn ghost" data-act="ev-skip" data-id="${e.id}|${d}">Skip this one</button>` : ""}<span class="sp"></span><button class="btn ghost" data-act="close">Close</button><button class="btn" data-act="ev-edit" data-id="${e.id}">Edit</button></div>`);
-  }
-  async function evToggleDone(id, d, skip) {
-    const e = D.events.find((x) => x.id === id); if (!e) return;
-    const done = new Set(e.done || []); done.has(d) && !skip ? done.delete(d) : done.add(d);
-    await save("events", { ...e, done: [...done] });
-    if (skip) toast("Skipped");
-  }
 
   // ---------- Documents: ID cards & papers, encrypted with the Passwords master password ----------
   const DOC_TYPES = [["dl", "Driver’s License", "id"], ["ccw", "Concealed Carry Permit", "shield"], ["mmj", "Medical Marijuana Card", "leaf"], ["auto", "Vehicle Insurance", "car"], ["ssn", "Social Security Card", "id"], ["passport", "Passport", "globe"], ["health", "Health Insurance", "plus"], ["reg", "Vehicle Registration", "car"], ["other", "Other", "doc"]];
@@ -1410,7 +795,7 @@
       <label>Name on document</label><input name="holder" value="${esc(d.holder || "")}">
       <label>Issued by</label><input name="issuer" value="${esc(d.issuer || "")}" placeholder="e.g. PennDOT, Cumberland County Sheriff, Progressive">
       <div class="cal-2"><div><label>Issued</label><input type="date" name="issued" value="${esc(d.issued || "")}"></div><div><label>Expires</label><input type="date" name="expires" value="${esc(d.expires || "")}"></div></div>
-      <label class="doc-chk"><input type="checkbox" name="remind" ${d.id ? "" : "checked"}> Add a renewal reminder to Calendar (30 days before it expires)</label>
+      <label class="doc-chk"><input type="checkbox" name="remind" ${d.id ? "" : "checked"}> Add a renewal task to Personal To-Do, with a reminder 30 days before it expires</label>
       <label>Notes</label><textarea name="notes">${esc(d.notes || "")}</textarea>
       <div class="actions"><span class="sp"></span><button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn">Save</button></div></form>`);
   }
@@ -1473,7 +858,7 @@
     if (fd.get("remind") && d.expires) {
       const t = new Date(d.expires + "T12:00:00"); t.setDate(t.getDate() - 30); const when = dkey(t) < todayKey() ? todayKey() : dkey(t);
       const nm = d.name || dt(d.type)[1];
-      await save("events", { title: `Renew ${nm}`, kind: "personal", date: when, time: "", end: "", repeat: "none", until: "", reminders: [0], location: "", notes: `${nm} expires ${d.expires}.`, days: [] }).catch(() => {});
+      await save("work", { text: `Renew ${nm}`, cat: "personal", section: "", due: when, time: "", priority: "normal", remind: true, rems: [0], notes: `${nm} expires ${d.expires}.` }).catch(() => {});
     }
     closeSheet(); render(); toast("Saved");
   }
@@ -1494,146 +879,6 @@
     v.innerHTML = `<img src="${u}" alt=""><div class="pv-bar"><span>${esc(d.name || dt(d.type)[1])} · ${esc(f.side || "")}</span></div><div class="pv-tools"><button data-dv="del" class="bad">Remove</button></div><button class="pv-x" data-dv="close">×</button>`;
     v.addEventListener("click", async (e) => { const a = e.target.closest("[data-dv]")?.dataset.dv; if (a === "close" || e.target === v) v.remove(); if (a === "del" && confirmDel()) { d.files.splice(n, 1); await pwPersist(); fetch("/api/pw/file/" + f.fid, { method: "DELETE", headers: { authorization: "Bearer " + token } }); v.remove(); docOpen(id); } });
     document.body.appendChild(v);
-  }
-
-  // ---------- Gerald ----------
-  // ---------- Gerald's voice: tap the mic, talk, he answers out loud ----------
-  const VOICE = { on: store.get("life.voice") !== "off", listening: false, rec: null, media: null, audio: null, bvoice: null };
-  const speakable = (t) => String(t || "").replace(/\[\[login:[^\]]+\]\]/g, "").replace(/\*\*/g, "").replace(/^\s*[-•]\s+/gm, "").replace(/\$([\d,]+)\.00\b/g, "$$$1").replace(/\n+/g, ". ").replace(/\s+/g, " ").trim().slice(0, 900);
-  function unlockAudio() {
-    // iPhone only lets a page play sound after a tap, so prime both players during the tap.
-    try { if (!VOICE.audio) { VOICE.audio = new Audio(); VOICE.audio.playsInline = true; } VOICE.audio.src = "data:audio/mp3;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4Ljc2LjEwMAAAAAAAAAAAAAAA//tQxAADB8AhSmxhIIEVCSiJrDCQBTcu3UrAIwUdkRgQbFAZC1CQEwTJ9mjRvBA4UOLD8nKVOWfh+UlK3z/177OXrfOdKl7pyn3Xf//WreyTRUoAWgBgkOAGbZHBgG1OF6zM82DWbZaUmMBptgQhGjsyYqc9ae9XFz280948NMBWInljyzsNRFLPWdnZGWrddDsjK1unuSrVN9jJsK8KuQtQCtMBjCEtImISdNKJOopIpBFpNSMbIHCSRpRR5iakjTiyzLhchUUBwCgyKiweBv/7UsQbg8isVNoMPMjAAAA0gAAABEVFGmgqK////9bP/6XCykxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"; VOICE.audio.play().catch(() => {}); } catch (_) {}
-    try { if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch (_) {}
-  }
-  function browserVoice() {
-    if (VOICE.bvoice) return VOICE.bvoice;
-    const vs = ("speechSynthesis" in window ? speechSynthesis.getVoices() : []) || [];
-    return (VOICE.bvoice = ["Daniel (Premium)", "Daniel (Enhanced)", "Arthur (Premium)", "Arthur (Enhanced)", "Oliver (Premium)", "Oliver (Enhanced)", "Evan (Premium)", "Evan (Enhanced)", "Daniel", "Arthur", "Aaron"].map((n) => vs.find((x) => x.name.startsWith(n) && /en/i.test(x.lang))).find(Boolean) || vs.find((x) => /en-GB/i.test(x.lang)) || vs.find((x) => /en-US/i.test(x.lang)) || null);
-  }
-  async function speak(text) {
-    const t = speakable(text); if (!t || !VOICE.on) return;
-    stopSpeaking();
-    try {
-      throw new Error("phone voice"); // the AI Gateway has no speech model yet; use the iPhone's own voice
-      const r = await fetch("/voice/say", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + token }, body: JSON.stringify({ text: t }) });
-      if (!r.ok) throw new Error("tts");
-      const url = URL.createObjectURL(await r.blob());
-      if (!VOICE.audio) { VOICE.audio = new Audio(); VOICE.audio.playsInline = true; }
-      VOICE.audio.src = url; VOICE.audio.onended = () => { URL.revokeObjectURL(url); gSpeaking(false); };
-      gSpeaking(true); await VOICE.audio.play();
-    } catch (_) {
-      if (!("speechSynthesis" in window)) return;
-      const u = new SpeechSynthesisUtterance(t); const bv = browserVoice(); if (bv) { u.voice = bv; u.lang = bv.lang; }
-      u.rate = 1.02; u.pitch = 0.95; u.onend = () => gSpeaking(false); gSpeaking(true); speechSynthesis.speak(u);
-    }
-  }
-  function stopSpeaking() { try { VOICE.audio?.pause(); } catch (_) {} try { speechSynthesis.cancel(); } catch (_) {} gSpeaking(false); }
-  const gSpeaking = (on) => document.querySelector("#gmodal .gdot.big")?.classList.toggle("talking", on);
-  function micUI(state, hint) {
-    const b = document.querySelector("#gmodal .g-mic"), i = document.querySelector("#gmodal input[name=q]");
-    if (b) b.classList.toggle("on", state === "listening"), b.classList.toggle("busy", state === "thinking");
-    if (i) i.placeholder = state === "listening" ? "Listening… tap the mic when you’re done" : state === "thinking" ? "One moment…" : "Ask or tell Gerald…";
-    if (hint && i) i.value = hint;
-  }
-  async function listen() {
-    if (VOICE.listening) return stopListening();
-    unlockAudio(); stopSpeaking();
-    const SR = /iPhone|iPad|iPod/.test(navigator.userAgent) ? null : window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SR) {
-      try {
-        const rec = new SR(); VOICE.rec = rec; rec.lang = "en-US"; rec.interimResults = true; rec.continuous = false;
-        let final = "", gotAny = false, failed = false;
-        rec.onresult = (e) => { gotAny = true; let t = ""; for (const r of e.results) t += r[0].transcript; final = t; micUI("listening", t); };
-        rec.onerror = (e) => { failed = e.error !== "no-speech" && e.error !== "aborted"; };
-        rec.onend = () => { VOICE.listening = false; VOICE.rec = null; micUI("idle"); if (final.trim()) { micUI("idle", ""); askGerald(final, { voice: true }); } else if (failed && !gotAny) recordAudio(); };
-        VOICE.listening = true; micUI("listening"); rec.start(); return;
-      } catch (_) { VOICE.listening = false; }
-    }
-    recordAudio();
-  }
-  // Fallback for when the phone's own speech recognition isn't available: record, then transcribe on the server.
-  async function recordAudio() {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") return toast("Voice isn’t available on this device");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((t) => MediaRecorder.isTypeSupported?.(t)) || "";
-      const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined), chunks = [];
-      VOICE.media = mr; VOICE.listening = true; micUI("listening");
-      // Stop on its own after ~1.6s of quiet (or 30s max).
-      const ctx = new (window.AudioContext || window.webkitAudioContext)(), an = ctx.createAnalyser(); ctx.createMediaStreamSource(stream).connect(an);
-      const buf = new Uint8Array(an.fftSize); let quietSince = 0, heard = false; const t0 = Date.now();
-      const tick = setInterval(() => { an.getByteTimeDomainData(buf); let pk = 0; for (const x of buf) pk = Math.max(pk, Math.abs(x - 128)); const now = Date.now(); if (pk > 10) { heard = true; quietSince = 0; } else if (heard && !quietSince) quietSince = now; if ((heard && quietSince && now - quietSince > 1600) || now - t0 > 30000) stopListening(); }, 120);
-      mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-      mr.onstop = async () => {
-        clearInterval(tick); stream.getTracks().forEach((t) => t.stop()); ctx.close().catch(() => {});
-        VOICE.listening = false; VOICE.media = null;
-        if (!heard) { micUI("idle"); return; }
-        micUI("thinking");
-        try {
-          const blob = await toWav(new Blob(chunks, { type: mr.mimeType || "audio/mp4" }));
-          const r = await fetch("/voice/hear", { method: "POST", headers: { "content-type": "audio/wav", authorization: "Bearer " + token }, body: blob });
-          const d = await r.json().catch(() => ({}));
-          micUI("idle", "");
-          if (!r.ok) throw new Error(d.error + (d.why ? ` (${d.why})` : ""));
-          if (d.text) askGerald(d.text, { voice: true }); else toast("Didn’t catch that");
-        } catch (e) { micUI("idle"); toast(e.message || "Couldn’t hear that"); }
-      };
-      mr.start();
-    } catch (e) { VOICE.listening = false; micUI("idle"); toast(/denied|NotAllowed/i.test(e.name + e.message) ? "Allow the microphone for Life in Settings" : "Mic didn’t start"); }
-  }
-  // Recordings become 16 kHz mono WAV, which every transcriber accepts.
-  async function toWav(blob) {
-    const AC = window.AudioContext || window.webkitAudioContext, ctx = new AC();
-    const audio = await new Promise((ok, no) => blob.arrayBuffer().then((b) => ctx.decodeAudioData(b, ok, no)));
-    ctx.close().catch(() => {});
-    const rate = 16000, len = Math.ceil(audio.duration * rate);
-    const off = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, len, rate);
-    const src = off.createBufferSource(); src.buffer = audio; src.connect(off.destination); src.start();
-    const pcm = (await off.startRendering()).getChannelData(0);
-    const out = new DataView(new ArrayBuffer(44 + pcm.length * 2)), w = (o, t) => [...t].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
-    w(0, "RIFF"); out.setUint32(4, 36 + pcm.length * 2, true); w(8, "WAVE"); w(12, "fmt "); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
-    out.setUint32(24, rate, true); out.setUint32(28, rate * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true); w(36, "data"); out.setUint32(40, pcm.length * 2, true);
-    for (let i = 0; i < pcm.length; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
-    return new Blob([out], { type: "audio/wav" });
-  }
-  function stopListening() { try { VOICE.rec?.stop(); } catch (_) {} try { if (VOICE.media?.state === "recording") VOICE.media.stop(); } catch (_) {} }
-  if ("speechSynthesis" in window) speechSynthesis.onvoiceschanged = () => (VOICE.bvoice = null);
-  const chat = { msgs: [], busy: false };
-  const SUGGEST = ["Brief me on today", "How's Trim doing this week?", "What's coming in?", "What did I spend on gas this month?"];
-  const md = (s) => esc(s).replace(/\[\[login:([A-Za-z0-9_-]+)\]\]/g, (_, id) => `<button class="gv-link" data-act="pw-g" data-id="${id}">Open ${esc(PW.key ? pwItem(id)?.title || "login" : "login")} ›</button>`).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/^\s*[-•]\s+(.*)$/gm, "<li>$1</li>").replace(/(<li>.*<\/li>\n?)+/g, (m) => `<ul>${m.replace(/\n/g, "")}</ul>`).replace(/\n/g, "<br>");
-  function geraldHTML() {
-    return `<div class="g-head"><span class="gdot big">G</span><div class="grow"><div class="g-name">Gerald</div><div class="sub">Your assistant · sees everything in Life</div></div><button class="icon g-spk ${VOICE.on ? "on" : ""}" data-act="g-voice" aria-label="Voice replies">${svg(VOICE.on ? "speaker" : "mute")}</button><button class="icon" data-act="close" style="font-size:26px">×</button></div>
-      <div class="g-log" id="glog">${chat.msgs.length ? chat.msgs.map((m) => `<div class="gm ${m.role}">${m.role === "assistant" ? md(m.content) : esc(m.content)}</div>`).join("") : `<div class="g-hello">Good ${new Date().getHours() < 12 ? "morning" : new Date().getHours() < 17 ? "afternoon" : "evening"}, Jeff. What can I do for you?</div>`}
-      ${chat.busy ? `<div class="gm assistant typing"><i></i><i></i><i></i></div>` : ""}</div>
-      ${chat.msgs.length ? "" : `<div class="g-sugg">${SUGGEST.map((q) => `<button data-act="g-ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>`}
-      <form class="g-in" data-form="gerald"><button type="button" class="g-mic" data-act="g-mic" aria-label="Talk to Gerald" ${chat.busy ? "disabled" : ""}>${svg("mic")}<span class="g-ring"></span></button><input name="q" placeholder="Ask or tell Gerald…" autocomplete="off" ${chat.busy ? "disabled" : ""}><button class="btn" ${chat.busy ? "disabled" : ""}>Send</button></form>`;
-  }
-  function openGerald() {
-    let m = document.getElementById("gmodal");
-    if (!m) {
-      m = document.createElement("div");
-      m.className = "modal gmodal"; m.id = "gmodal";
-      m.innerHTML = `<div class="sheet gsheet"></div>`;
-      m.addEventListener("click", (e) => { if (e.target === m) m.remove(); });
-      document.body.appendChild(m);
-    }
-    m.firstChild.innerHTML = geraldHTML();
-    bindForms(m);
-    const log = document.getElementById("glog"); if (log) log.scrollTop = log.scrollHeight;
-  }
-  async function askGerald(q, opt = {}) {
-    q = String(q || "").trim();
-    if (!q || chat.busy) return;
-    chat.msgs.push({ role: "user", content: q }); chat.busy = true; openGerald();
-    try {
-      const pw = PW.key ? [...PW.vault.items.map((x) => ({ id: x.id, t: x.title, u: x.user, h: host(x.url), c: x.cat || "" })), ...(PW.vault.docs || []).map((d) => ({ id: d.id, t: (d.name || dt(d.type)[1]) + " (document)", u: "", h: "", c: d.expires ? "expires " + d.expires : "document" }))] : PW.meta && !PW.meta.empty ? "locked" : null;
-      const r = await api("/gerald", { method: "POST", body: { messages: chat.msgs.slice(-16), pw } });
-      chat.msgs.push({ role: "assistant", content: r.reply });
-      if (opt.voice) speak(r.reply);
-      if (r.changed) { D = { todo: [], wish: [], pkgs: [], events: [], work: [], wsec: [], status: {}, ...(await api("all")) }; render(); }
-    } catch (e) { if (e.message !== "signin") chat.msgs.push({ role: "assistant", content: e.message }); }
-    chat.busy = false;
-    if (document.getElementById("gmodal")) { openGerald(); document.querySelector("#gmodal input[name=q]")?.focus(); }
   }
 
   // ---------- Bottom sheet ----------
@@ -1658,34 +903,12 @@
     const find = (col) => D[col].find((x) => x.id === id);
     try {
       switch (act) {
-        case "close": closeSheet(); if (document.getElementById("gmodal")) { stopListening(); stopSpeaking(); } document.getElementById("gmodal")?.remove(); break;
-        case "gerald": openGerald(); setTimeout(() => document.querySelector("#gmodal input[name=q]")?.focus(), 350); break;
-        case "g-ask": askGerald(el.dataset.q); break;
-        case "g-mic": listen(); break;
-        case "g-voice": VOICE.on = !VOICE.on; store.set("life.voice", VOICE.on ? "on" : "off"); if (!VOICE.on) stopSpeaking(); openGerald(); break;
-        case "gerald-talk": e.preventDefault(); e.stopPropagation(); openGerald(); listen(); break;
-        case "todo-toggle": { const t = find("todo"); t.done = !t.done; render(); await save("todo", { ...t }); if (t.src === "home") await reloadAll(); break; }
-        case "todo-showdone": ui.todoShowDone = !ui.todoShowDone; render(); break;
-        case "todo-edit": {
-          const t = find("todo");
-          sheet(`<h2>Edit to-do</h2>${t.src === "home" ? `<p class="sub" style="margin:-4px 0 10px">Household chore — changes show in Lindsey's app too.</p>` : ""}<form data-form="todo-save" data-id="${t.id}"><label>To-do</label><input name="text" value="${esc(t.text)}" required>
-            <label>Due</label><input name="due" type="date" value="${esc(t.due)}"><label>Notes</label><textarea name="notes">${esc(t.notes)}</textarea>
-            <div class="actions"><button type="button" class="btn danger" data-act="todo-del" data-id="${t.id}">Delete</button><span class="sp"></span>
-            <button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn">Save</button></div></form>`);
-          break;
-        }
-        case "todo-del": await remove("todo", id); closeSheet(); break;
-        case "wish-new": wishForm(); break;
-        case "wish-edit": wishForm(find("wish")); break;
-        case "wish-toggle": { const w = find("wish"); await save("wish", { ...w, got: !w.got }); break; }
-        case "wish-showgot": ui.wishShowGot = !ui.wishShowGot; render(); break;
-        case "wish-del": if (confirmDel()) { await remove("wish", id); closeSheet(); } break;
+        case "close": closeSheet(); break;
+        case "wk-cat": WK.cat = id; WK.sec = ""; render(); break;
+        case "tl-cat": WK.cat = id; WK.sec = ""; break;
         case "pkg-open": ui.open[id] = !ui.open[id]; render(); break;
-        case "po-open": ui.open["po" + id] = !ui.open["po" + id]; render(); break;
-        case "in-tab": ui.inTab = id; render(); break;
         case "money-edit": ui.moneyEdit = !ui.moneyEdit; render(); break;
         case "acct-hide": hiddenAccts.has(id) ? hiddenAccts.delete(id) : hiddenAccts.add(id); saveHidden(); render(); break;
-        case "trim-refresh": trim = null; render(); loadTrim(); break;
         case "money-refresh": { if (money?.syncing) break; money = { ...(money || {}), syncing: true }; render();
           try { money = await api("money?sync=1"); toast(money.syncFailed ? "Bank sync didn’t finish — showing last data" : money.syncErrors?.length ? `${money.syncErrors.length} bank(s) need attention` : "Banks synced"); } catch (_) { money = { ready: false, why: "Couldn’t load" }; } render(); break; }
         case "pkg-check": {
@@ -1699,12 +922,6 @@
         case "pkg-archive": { const p = find("pkgs"); await save("pkgs", { ...p, archived: !p.archived }); break; }
         case "pkg-del": if (confirmDel()) await remove("pkgs", id); break;
         case "push-on": pushOn(); break;
-        case "pv-new": albumSheet(); break;
-        case "pv-album": openAlbum(id); break;
-        case "pv-back": PV.album = null; PV.photos = []; if (!PV.albums) loadAlbums(); render(); break;
-        case "pv-amenu": albumSheet(PV.album); break;
-        case "pv-adel": if (confirmDel()) { await api(`vault/albums/${id}`, { method: "DELETE" }); closeSheet(); PV.album = null; PV.albums = null; render(); toast("Album deleted"); } break;
-        case "pv-open": pvView(+id); break;
         case "more": e.preventDefault(); moreSheet(); break;
         case "wk-sec": WK.sec = WK.sec === id ? "" : id; render(); break;
         case "wk-secs": wkSecsSheet(); break;
@@ -1713,18 +930,10 @@
         case "wk-edit": wkForm(D.work.find((x) => x.id === id)); break;
         case "wk-bell": { const t = D.work.find((x) => x.id === id); if (!t.due || !t.remind) { wkForm({ ...t, remind: true, due: t.due || todayKey() }); break; } await save("work", { ...t, remind: false }); toast("Reminder off"); break; }
         case "wk-del": if (confirmDel()) { await remove("work", id); closeSheet(); } break;
-        case "wsec-ren": { const x = D.wsec.find((y) => y.id === id), n = (prompt("Rename section", x.name) || "").trim(); if (!n || n === x.name) break; for (const t of D.work.filter((t) => t.section === x.name)) await save("work", { ...t, section: n }); await save("wsec", { ...x, name: n }); if (WK.sec === x.name) WK.sec = n; wkSecsSheet(); break; }
-        case "wsec-del": { const x = D.wsec.find((y) => y.id === id); if (!confirm(`Delete “${x.name}”? Its tasks stay, just without a section.`)) break; for (const t of D.work.filter((t) => t.section === x.name)) await save("work", { ...t, section: "" }); await remove("wsec", id); if (WK.sec === x.name) WK.sec = ""; wkSecsSheet(); break; }
+        case "wsec-ren": { const x = D.wsec.find((y) => y.id === id), n = (prompt("Rename list", x.name) || "").trim(); if (!n || n === x.name) break; for (const t of D.work.filter((t) => t.section === x.name && catOf(t) === catOf(x))) await save("work", { ...t, section: n }); await save("wsec", { ...x, name: n }); if (WK.sec === x.name) WK.sec = n; wkSecsSheet(); break; }
+        case "wsec-del": { const x = D.wsec.find((y) => y.id === id); if (!confirm(`Delete “${x.name}”? Its tasks stay, just without a list.`)) break; for (const t of D.work.filter((t) => t.section === x.name && catOf(t) === catOf(x))) await save("work", { ...t, section: "" }); await remove("wsec", id); if (WK.sec === x.name) WK.sec = ""; wkSecsSheet(); break; }
         case "wsec-up": { const l = wSecs(), i = l.findIndex((y) => y.id === id); if (i > 0) { const a2 = l[i - 1], b2 = l[i]; const oa = a2.order, ob = b2.order === oa ? oa + 1 : b2.order; await save("wsec", { ...a2, order: ob }); await save("wsec", { ...b2, order: oa }); } wkSecsSheet(); break; }
         case "tl": e.preventDefault(); location.hash = id; break;
-        case "cal-day": CAL.sel = id; CAL.month = id.slice(0, 7); render(); break;
-        case "cal-mo": { const [yy, mm] = CAL.month.split("-").map(Number), t2 = new Date(yy, mm - 1 + +id, 1); CAL.month = dkey(t2).slice(0, 7); render(); break; }
-        case "ev-new": evForm({}, route() === "cal" ? CAL.sel : todayKey()); break;
-        case "ev-open": { const [i, d] = id.split("|"); evOpen(i, d); break; }
-        case "ev-edit": evForm(D.events.find((x) => x.id === id)); break;
-        case "ev-done": { const [i, d] = id.split("|"); await evToggleDone(i, d); if (document.getElementById("modal")) evOpen(i, d); break; }
-        case "ev-skip": { const [i, d] = id.split("|"); await evToggleDone(i, d, true); closeSheet(); break; }
-        case "ev-del": if (confirmDel()) { await remove("events", id); closeSheet(); toast("Deleted"); } break;
         case "close-more": closeSheet(); break;
         case "pw-lock": pwLock(); break;
         case "fid-unlock": await fidUnlock(); break;
@@ -1738,7 +947,6 @@
         case "doc-file": { const [i, n] = id.split("|"); docViewFile(i, +n); break; }
         case "doc-del": if (confirmDel()) { const d = docList().find((x) => x.id === id); PW.vault.docs = docList().filter((x) => x.id !== id); await pwPersist(); (d?.files || []).forEach((f) => fetch("/api/pw/file/" + f.fid, { method: "DELETE", headers: { authorization: "Bearer " + token } })); closeSheet(); render(); toast("Deleted"); } break;
         case "pw-cat": PW.cat = PW.cat === id ? "" : id; render(); break;
-        case "pw-g": { if (!PW.key) { toast("Unlock Passwords first"); document.getElementById("gmodal")?.remove(); location.hash = "keys"; break; } const x = pwItem(id); if (x) pwOpen(x); else toast("That login isn’t here anymore"); break; }
         case "pw-new": pwForm(); break;
         case "pw-open": pwOpen(pwItem(id)); break;
         case "pw-edit": pwForm(pwItem(id)); break;
@@ -1747,16 +955,6 @@
         case "pw-gen": { const i = el.closest("form").querySelector("[name=pass]"); i.value = pwGen(); break; }
         case "pw-del": if (confirmDel()) { PW.vault.items = PW.vault.items.filter((x) => x.id !== id); await pwPersist(); closeSheet(); render(); toast("Deleted"); } break;
         case "pw-change": sheet(`<h2>New master password</h2><form data-form="pw-newmaster"><input name="m" type="password" autocomplete="off" placeholder="New master password" required><input name="m2" type="password" autocomplete="off" placeholder="Type it again" required style="margin-top:8px"><div class="actions"><span class="sp"></span><button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn">Change</button></div></form>`); break;
-        case "gv-tab": GV.tab = id; render(); break;
-        case "gv-open": GV.open[id] = !GV.open[id]; render(); break;
-        case "gv-serial": GV.serial[id] = !GV.serial[id]; render(); break;
-        case "gv-view": { const [k, n] = id.split("|"); gvView(k, +n); break; }
-        case "gv-goto": { const [c, i] = id.split("/"); GV.tab = c; GV.open[id] = true; render(); setTimeout(() => document.getElementById("gv-" + i)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60); break; }
-        case "gv-new": gvEdit(GV.tab); break;
-        case "gv-edit": { const [c, i] = id.split("/"); gvEdit(c, gvFind(c, i)); break; }
-        case "gv-del": if (confirmDel()) { const [c, i] = id.split("/"); await api(`gv/${c}/${encodeURIComponent(i)}`, { method: "DELETE" }); GV.data[c] = GV.data[c].filter((x) => x.id !== i); closeSheet(); render(); toast("Deleted"); } break;
-        case "gv-addrow": el.previousElementSibling.insertAdjacentHTML("beforeend", rowHTML(id)); el.previousElementSibling.lastElementChild.querySelector("input").focus(); break;
-        case "gv-rmrow": el.closest(".gv-er").remove(); break;
       }
     } catch (x) { if (x.message !== "signin") toast(x.message); }
   });
@@ -1782,25 +980,12 @@
     if (btn) btn.disabled = true;
     try {
       switch (f.dataset.form) {
-        case "gerald": f.reset(); askGerald(v.q); break;
-        case "gv-save": await gvSubmit(f); break;
-        case "ev-save": { const fd = new FormData(f); const body = { title: v.title, kind: fd.get("kind") || "other", date: v.date, time: v.time, end: v.end, repeat: v.repeat, days: fd.getAll("dw").map(Number), until: v.repeat === "none" ? "" : v.until, location: v.location, notes: v.notes, reminders: fd.getAll("rem").map(Number) };
-          const old = f.dataset.id && D.events.find((x) => x.id === f.dataset.id); await save("events", { ...(old || {}), ...body, ...(old ? { id: old.id } : {}) }); closeSheet(); CAL.sel = body.date; CAL.month = body.date.slice(0, 7);
-          if (typeof Notification !== "undefined" && Notification.permission !== "granted" && body.reminders.length) toast("Turn on reminders on the Calendar page to get alerts"); else toast("Saved"); break; }
         case "doc-save": await docSubmit(f); break;
         case "pw-create": case "pw-unlock": case "pw-save": case "pw-newmaster": await pwSubmit(f, v); break;
-        case "pv-album": {
-          if (id) { const r = await api(`vault/albums/${id}`, { method: "PUT", body: { name: v.name } }); PV.album = { ...PV.album, name: r.name }; }
-          else { const r = await api("vault/albums", { method: "POST", body: { name: v.name } }); PV.albums = [...(PV.albums || []), r]; closeSheet(); openAlbum(r.id); break; }
-          PV.albums = null; closeSheet(); render(); break;
-        }
-        case "todo-add": await save("todo", { text: v.text, due: v.due }); break;
-        case "wk-add": await save("work", { text: v.text, section: v.section || (WK.sec && WK.sec !== "_none" ? WK.sec : ""), due: v.due, priority: v.hi ? "high" : "normal", remind: false, rems: [0] }); break;
-        case "wk-save": { const fd = new FormData(f), t = f.dataset.id ? D.work.find((x) => x.id === f.dataset.id) : {}; const remind = !!v.remind && !!v.due; await save("work", { ...t, text: v.text, section: v.section === "__new" ? "" : v.section, due: v.due, time: v.time, priority: v.priority, remind, rems: fd.getAll("rem").map(Number).length ? fd.getAll("rem").map(Number) : [0], notes: v.notes }); closeSheet();
-          if (remind && typeof Notification !== "undefined" && Notification.permission !== "granted") toast("Turn on push notifications at the top of Meineke Tasks"); else if (remind) toast("Reminder set"); break; }
-        case "wsec-add": await save("wsec", { name: v.name.trim(), order: Date.now() }); wkSecsSheet(); break;
-        case "todo-save": { const t = D.todo.find((x) => x.id === id); await save("todo", { ...t, text: v.text, due: v.due, notes: v.notes }); closeSheet(); break; }
-        case "wish-save": { const w = D.wish.find((x) => x.id === id) || {}; await save("wish", { ...w, id, ...v }); closeSheet(); break; }
+        case "wk-add": await save("work", { text: v.text, cat: WK.cat, section: v.section || WK.sec || "", due: v.due, priority: v.hi ? "high" : "normal", remind: false, rems: [0] }); break;
+        case "wk-save": { const fd = new FormData(f), t = f.dataset.id ? D.work.find((x) => x.id === f.dataset.id) : {}; const remind = !!v.remind && !!v.due; await save("work", { ...t, text: v.text, cat: v.cat, section: v.section === "__new" ? "" : v.section, due: v.due, time: v.time, priority: v.priority, remind, rems: fd.getAll("rem").map(Number).length ? fd.getAll("rem").map(Number) : [0], notes: v.notes }); closeSheet();
+          if (remind && typeof Notification !== "undefined" && Notification.permission !== "granted") toast("Turn on push notifications at the top of To-Do"); else if (remind) toast("Reminder set"); break; }
+        case "wsec-add": await save("wsec", { name: v.name.trim(), cat: WK.cat, order: Date.now() }); wkSecsSheet(); break;
         case "pkg-add": await save("pkgs", { tracking: v.tracking, label: v.label, from: v.from }); toast("Tracking"); break;
       }
     } catch (x) { if (x.message !== "signin") toast(x.message); }
@@ -1821,7 +1006,7 @@
   }
   function applyUpdate() {
     if (!pendingVer) return;
-    const busy = document.getElementById("modal") || document.getElementById("gmodal") || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
+    const busy = document.getElementById("modal") || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
     if (busy) return;
     try { sessionStorage.setItem("life.updated", "1"); } catch (_) {}
     location.reload();
@@ -1833,5 +1018,6 @@
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.open) location.hash = e.data.open; });
-  linkSignIn().then(boot, () => {});
+  if (/^#k=/.test(location.hash)) history.replaceState(null, "", location.pathname);
+  boot();
 })();

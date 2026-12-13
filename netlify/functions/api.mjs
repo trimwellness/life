@@ -1,23 +1,16 @@
 // Life API. Everything except /api/login needs the device token handed out by the private link.
 import { store, COLS, env, json, clip, num, newId, readPrefix, makeToken, signedIn, same } from "../lib/common.mjs";
 import { pushReady, hashOf, sendPush } from "../lib/push.mjs";
-import { trimData, moneyData } from "../lib/feeds.mjs";
-import { vault } from "../lib/vault.mjs";
-import { gunvault } from "../lib/gunvault.mjs";
-import { cleanEvent } from "../lib/calendar.mjs";
+import { moneyData } from "../lib/feeds.mjs";
 import { passwords } from "../lib/passwords.mjs";
-import { homeTodos, homeSave, homeDelete, isHome } from "../lib/home.mjs";
 import { parcelReady, checkPackages, guessCarrier, clean } from "../lib/parcel.mjs";
 
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
 // What each collection keeps; anything else sent is dropped.
 const CLEAN = {
-  events: (b, old = {}) => cleanEvent(b, old),
-  work: (b, old = {}) => ({ text: clip(b.text, 300), section: clip(b.section, 40), due: /^\d{4}-\d{2}-\d{2}$/.test(b.due) ? b.due : "", time: /^([01]\d|2[0-3]):[0-5]\d$/.test(b.time || "") ? b.time : "", priority: b.priority === "high" ? "high" : "normal", remind: !!b.remind, rems: Array.isArray(b.rems) ? [...new Set(b.rems.map(Number).filter((x) => [0, 15, 30, 60, 120, 1440, 2880, 10080].includes(x)))] : [0], notes: clip(b.notes, 1500), done: !!b.done, doneAt: b.done ? old.doneAt || Date.now() : null, createdAt: old.createdAt || Date.now() }),
-  wsec: (b, old = {}) => ({ name: clip(b.name, 40) || "Section", order: Number.isFinite(+b.order) ? +b.order : old.order || Date.now() }),
-  todo: (b, old = {}) => ({ text: clip(b.text, 300), due: /^\d{4}-\d{2}-\d{2}$/.test(b.due) ? b.due : "", done: !!b.done, doneAt: b.done ? old.doneAt || Date.now() : null, notes: clip(b.notes, 1000) }),
-  wish: (b, old = {}) => ({ name: clip(b.name, 200), url: /^https?:\/\//i.test(b.url || "") ? clip(b.url, 1000) : "", price: num(b.price), priority: ["high", "med", "low"].includes(b.priority) ? b.priority : "med", notes: clip(b.notes, 1000), got: !!b.got, gotAt: b.got ? old.gotAt || Date.now() : null }),
+  work: (b, old = {}) => ({ text: clip(b.text, 300), cat: b.cat === "personal" ? "personal" : "work", section: clip(b.section, 40), due: /^\d{4}-\d{2}-\d{2}$/.test(b.due) ? b.due : "", time: /^([01]\d|2[0-3]):[0-5]\d$/.test(b.time || "") ? b.time : "", priority: b.priority === "high" ? "high" : "normal", remind: !!b.remind, rems: Array.isArray(b.rems) ? [...new Set(b.rems.map(Number).filter((x) => [0, 15, 30, 60, 120, 1440, 2880, 10080].includes(x)))] : [0], notes: clip(b.notes, 1500), done: !!b.done, doneAt: b.done ? old.doneAt || Date.now() : null, createdAt: old.createdAt || Date.now() }),
+  wsec: (b, old = {}) => ({ name: clip(b.name, 40) || "List", cat: b.cat === "personal" ? "personal" : "work", order: Number.isFinite(+b.order) ? +b.order : old.order || Date.now() }),
   pkgs: (b, old = {}) => {
     const tracking = clean(b.tracking).slice(0, 40);
     const carrier = ["usps", "ups", "fedex", "dhl", "intl", "amazon"].includes(b.carrier) ? b.carrier : guessCarrier(tracking);
@@ -26,25 +19,30 @@ const CLEAN = {
   },
 };
 
-// The gun ledger was removed; clear any of its saved data once.
-async function clearGuns(s) {
-  if (await s.get("meta/guns-cleared", { type: "json" })) return;
-  const { blobs } = await s.list({ prefix: "guns/" });
-  await Promise.all(blobs.map((b) => s.delete(b.key)));
-  await s.delete("meta/seeded");
-  await s.setJSON("meta/guns-cleared", { at: Date.now() });
+// One-time move to the single To-Do: old Meineke sections become Work lists, old personal to-dos go into a Personal list.
+async function migrate(s) {
+  if (await s.get("meta/todo-v2", { type: "json" })) return;
+  for (const x of await readPrefix(s, "wsec/")) if (!x.cat) { const { id, ...d } = x; await s.setJSON("wsec/" + id, { ...d, cat: "work" }); }
+  for (const x of await readPrefix(s, "work/")) if (!x.cat) { const { id, ...d } = x; await s.setJSON("work/" + id, { ...d, cat: "work" }); }
+  const old = (await readPrefix(s, "todo/")).filter((t) => !t.done);
+  if (old.length) {
+    await s.setJSON("wsec/" + newId(), { name: "To-Do", cat: "personal", order: 1 });
+    for (const t of old) await s.setJSON("work/" + newId(), CLEAN.work({ text: t.text, due: t.due, notes: t.notes, cat: "personal", section: "To-Do", rems: [0] }));
+  }
+  await s.setJSON("meta/todo-v2", { at: Date.now(), moved: old.length });
 }
 
 async function login(req, s) {
-  const want = env("LIFE_LINK_KEY");
-  if (!want) return json({ error: "LIFE_LINK_KEY isn’t set on the Netlify project yet." }, 503);
+  const want = env("LIFE_PIN");
+  if (!want) return json({ error: "LIFE_PIN isn’t set on the Netlify project yet." }, 503);
   const lock = (await s.get("meta/login", { type: "json" })) || { fails: 0, until: 0 };
-  if (lock.until > Date.now()) return json({ error: "Too many tries. Wait 15 minutes." }, 429);
+  if (lock.until > Date.now()) return json({ error: `Too many wrong PINs. Try again in ${Math.ceil((lock.until - Date.now()) / 60000)} min.` }, 429);
   const b = await req.json().catch(() => ({}));
-  if (!same(String(b.key || ""), want)) {
+  if (!same(String(b.pin || "").trim(), want)) {
+    // 5 wrong tries locks sign-in for an hour, so a 4-digit PIN can't be guessed by brute force.
     const fails = (lock.fails || 0) + 1;
-    await s.setJSON("meta/login", fails >= 5 ? { fails: 0, until: Date.now() + 15 * 60e3 } : { fails, until: 0 });
-    return json({ error: "That link isn’t right" }, 401);
+    await s.setJSON("meta/login", fails >= 5 ? { fails: 0, until: Date.now() + 60 * 60e3 } : { fails, until: 0 });
+    return json({ error: fails >= 5 ? "Too many wrong PINs. Locked for 1 hour." : `Wrong PIN · ${5 - fails} tr${5 - fails === 1 ? "y" : "ies"} left` }, 401);
   }
   await s.setJSON("meta/login", { fails: 0, until: 0 });
   return json({ token: await makeToken() });
@@ -61,12 +59,10 @@ export default async (req) => {
 
   try {
     if (parts[0] === "all" && m === "GET") {
-      await clearGuns(s);
+      await migrate(s);
       const out = {};
-      const hp = homeTodos();
       for (const c of COLS) out[c] = await readPrefix(s, c + "/");
-      out.todo = [...out.todo, ...(await hp)];
-      out.status = { parcel: parcelReady(), push: pushReady(), finance: !!env("FINANCE_PIN"), trim: !!env("LIFE_FEED_KEY"), photos: true };
+      out.status = { parcel: parcelReady(), push: pushReady(), finance: !!env("FINANCE_PIN") };
       return json(out);
     }
 
@@ -82,10 +78,6 @@ export default async (req) => {
         return json({ id, ...saved });
       }
       const id = parts[2];
-      if (col === "todo" && isHome(id)) {
-        if (m === "PUT") return json(await homeSave(id, await req.json().catch(() => ({}))));
-        if (m === "DELETE") { await homeDelete(id); return json({ ok: true }); }
-      }
       if (!ID_RE.test(id || "")) return json({ error: "bad id" }, 400);
       const key = `${col}/${id}`;
       if (m === "PUT") {
@@ -98,10 +90,7 @@ export default async (req) => {
       if (m === "DELETE") { await s.delete(key); return json({ ok: true }); }
     }
 
-    if (parts[0] === "trim") return json(await trimData());
     if (parts[0] === "money") return json(await moneyData(s, 60, { sync: !!new URL(req.url).searchParams.get("sync") }));
-    if (parts[0] === "vault") return vault(req, s, parts.slice(1));
-    if (parts[0] === "gv") return gunvault(req, s, parts.slice(1));
     if (parts[0] === "pw") return passwords(req, s, parts.slice(1));
 
     if (parts[0] === "pkgs" && parts[1] === "check" && m === "POST") {
@@ -119,7 +108,7 @@ export default async (req) => {
         await s.setJSON("push/" + (await hashOf(b.sub.endpoint)), { sub: b.sub, device: clip(b.device, 80), at: Date.now() });
         return json({ ok: true });
       }
-      if (parts[1] === "test" && m === "POST") return json(await sendPush(s, { title: "Notifications Enabled", body: "Calendar reminders and delivery updates will appear on this device.", tag: "test", url: "/#cal" }));
+      if (parts[1] === "test" && m === "POST") return json(await sendPush(s, { title: "Notifications Enabled", body: "To-Do reminders and tracking updates will appear on this device.", tag: "test", url: "/#todo" }));
     }
 
     return json({ error: "not found" }, 404);
