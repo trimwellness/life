@@ -1,7 +1,8 @@
 // Package tracking through the Parcel app (same PARCEL_API_KEY as twtracker). Personal packages are added to the
 // same Parcel account with a "Life:" label; twtracker ignores them because it only matches its own order numbers.
 // Parcel allows 20 new deliveries a day and 20 status reads an hour for the whole account, shared with twtracker
-// (which reads 8 times an hour), so Life adds at most 8 a day and reads twice an hour.
+// (which reads 8 times an hour), so Life adds at most 8 a day and reads at most 10 times an hour: every 10 minutes
+// on a schedule, plus "Check now" when there's room. One request per read ("recent" covers active + just delivered).
 import { env, readPrefix } from "./common.mjs";
 import { sendPush } from "./push.mjs";
 
@@ -32,19 +33,24 @@ async function call(path, opts = {}) {
   return { ok: r.ok && d.success !== false, d };
 }
 async function deliveries() {
-  const all = [];
-  for (const mode of ["active", "recent"]) {
-    const r = await call(`deliveries/?filter_mode=${mode}`);
-    if (r.limited) return all.length ? all : null;
-    if (!r.ok) throw new Error(r.d?.error_message || "Parcel couldn’t be reached");
-    all.push(...(r.d.deliveries || []));
-  }
-  return all;
+  const r = await call("deliveries/?filter_mode=recent");
+  if (r.limited) return null;
+  if (!r.ok) throw new Error(r.d?.error_message || "Parcel couldn’t be reached");
+  return r.d.deliveries || [];
+}
+const READS_PER_HOUR = 10;
+// Delivered packages stay 24 hours in the Delivered section, then they're deleted.
+export async function sweepDelivered(s) {
+  const cut = Date.now() - 24 * 3600e3;
+  const old = (await readPrefix(s, "pkgs/")).filter((p) => p.archived || (p.delivered && (p.deliveredSeen || p.deliveredAt || 0) < cut));
+  await Promise.all(old.map((p) => s.delete("pkgs/" + p.id)));
+  return old.length;
 }
 
 export async function checkPackages(s, opts = {}) {
   if (!parcelReady()) return { ready: false };
   const out = { ready: true, added: 0, updated: 0, waiting: 0, errors: 0, limited: false };
+  out.swept = await sweepDelivered(s);
   const pkgs = (await readPrefix(s, "pkgs/")).filter((p) => !p.delivered && !p.archived && p.carrier !== "amazon");
   if (!pkgs.length) return out;
 
@@ -66,6 +72,11 @@ export async function checkPackages(s, opts = {}) {
   await s.setJSON("meta/parcel", { day, used });
 
   if (opts.read === false) return out;
+  const now = Date.now(), log = ((await s.get("meta/parcel-reads", { type: "json" })) || []).filter((t) => t > now - 3600e3);
+  const last = log[log.length - 1] || 0;
+  // Scheduled runs skip if someone just checked; manual checks are spaced at least 2 minutes apart.
+  if (log.length >= READS_PER_HOUR || now - last < (opts.manual ? 2 : 6) * 60e3) { out.cached = true; out.lastRead = last; return out; }
+  await s.setJSON("meta/parcel-reads", [...log, now]);
   const got = await deliveries();
   if (!got) { out.limited = true; return out; }
   const found = got.map((x) => ({ ...x, n: clean(x.tracking_number) }));
@@ -79,7 +90,8 @@ export async function checkPackages(s, opts = {}) {
     const summary = [latest.event, latest.location].filter(Boolean).join(" · ") || status;
     const upd = { ...p, statusCode: code, status, summary, events, checkedAt: Date.now() };
     if (hit.date_expected) upd.expected = String(hit.date_expected).slice(0, 40);
-    if (code === 0) { upd.delivered = true; upd.deliveredAt = Date.parse(latest.date) || Date.now(); }
+    if (hit.timestamp_expected) upd.expectedTs = +hit.timestamp_expected * 1000;
+    if (code === 0) { upd.delivered = true; upd.deliveredAt = Date.parse(latest.date) || Date.now(); upd.deliveredSeen = p.deliveredSeen || Date.now(); }
     const changed = p.statusCode !== code || p.summary !== summary;
     await save(s, upd);
     out.updated++;

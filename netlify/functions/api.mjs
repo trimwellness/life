@@ -3,7 +3,7 @@ import { store, COLS, env, json, clip, num, newId, readPrefix, makeToken, signed
 import { pushReady, hashOf, sendPush } from "../lib/push.mjs";
 import { moneyData } from "../lib/feeds.mjs";
 import { passwords } from "../lib/passwords.mjs";
-import { parcelReady, checkPackages, guessCarrier, clean } from "../lib/parcel.mjs";
+import { parcelReady, checkPackages, guessCarrier, clean, sweepDelivered } from "../lib/parcel.mjs";
 
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
@@ -60,6 +60,7 @@ export default async (req) => {
   try {
     if (parts[0] === "all" && m === "GET") {
       await migrate(s);
+      await sweepDelivered(s).catch(() => {});
       const out = {};
       for (const c of COLS) out[c] = await readPrefix(s, c + "/");
       out.status = { parcel: parcelReady(), push: pushReady(), finance: !!env("FINANCE_PIN") };
@@ -94,7 +95,7 @@ export default async (req) => {
     if (parts[0] === "pw") return passwords(req, s, parts.slice(1));
 
     if (parts[0] === "pkgs" && parts[1] === "check" && m === "POST") {
-      const r = await checkPackages(s);
+      const r = await checkPackages(s, { manual: true });
       return json({ ...r, pkgs: await readPrefix(s, "pkgs/") });
     }
 

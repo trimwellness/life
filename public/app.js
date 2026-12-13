@@ -271,38 +271,62 @@
   }
   tickWatch();
 
-  // ---------- Home ----------
+  // ---------- Home: hero, greeting, today's agenda, then a bento of live panels ----------
   function pHome() {
-    const today = todayKey(), now = new Date();
+    const today = todayKey(), now = new Date(), hr = now.getHours();
     const open = (D.work || []).filter((t) => !t.done);
-    const active = D.pkgs.filter((p) => !p.delivered && !p.archived), ofd = active.filter((p) => p.statusCode === 4).length;
-    const mv = moneyView();
-    const k = (v) => { v = +v || 0; const a = Math.abs(v); return (v < 0 ? "-" : "") + "$" + (a >= 1e6 ? (a / 1e6).toFixed(1) + "M" : a >= 1e3 ? (a / 1e3).toFixed(a >= 1e5 ? 0 : 1) + "k" : Math.round(a).toLocaleString()); };
+    const doneToday = (D.work || []).filter((t) => t.done && t.doneAt && dkey(new Date(t.doneAt)) === today).length;
+    const dueNow = open.filter((t) => t.due && t.due <= today);
+    const nP = open.filter((t) => catOf(t) === "personal").length, nW = open.length - nP;
 
-    // ---- Today: tasks due (personal + work) and deliveries arriving
+    // Agenda: due/overdue tasks + packages arriving today
+    const pk = {}; for (const p of D.pkgs.filter((p) => !p.archived)) (pk[pkgBucket(p)] ||= []).push(p);
     const tl = [];
-    open.filter((t) => t.due && t.due <= today).forEach((t) => tl.push({ t: t.due < today ? "00:00" : t.time || "99:97", when: t.due < today ? "Overdue" : t.time ? clk(t.time) : "Today", what: t.text, tag: catOf(t) === "work" ? "Work" : "Personal", c: t.due < today ? "#ff9585" : catOf(t) === "work" ? "#e2c060" : "#b9d98f", href: "todo" }));
-    active.filter((p) => p.statusCode === 4 || (p.eta && p.eta.slice(0, 10) === today)).forEach((p) => tl.push({ t: "99:99", when: "Arriving", what: p.label || "Package", tag: "", c: "#8fb8ff", href: "pkgs" }));
+    dueNow.forEach((t) => tl.push({ t: t.due < today ? "00:00" : t.time || "99:97", when: t.due < today ? "Overdue" : t.time ? clk(t.time) : "Today", what: t.text, c: t.due < today ? "#ff9585" : catOf(t) === "work" ? "#e2c060" : "#b9d98f", href: "todo" }));
+    (pk.today || []).forEach((p) => tl.push({ t: "99:99", when: "Arriving", what: p.label || p.from || "Package", c: "#8fb8ff", href: "pkgs" }));
     tl.sort((x, y) => x.t.localeCompare(y.t));
     const next = open.filter((t) => t.due && t.due > today).sort((a, b) => a.due.localeCompare(b.due))[0];
-    const todayCard = `<a class="lux today" href="#todo" style="--i:1"><div class="lux-h"><span>Today · ${now.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</span><span class="chev">›</span></div>
-      ${tl.length ? `<div class="tl">${tl.slice(0, 5).map((x) => `<div class="tl-r" data-act="tl" data-id="${x.href}"><span class="tl-n" style="--c:${x.c}"></span><span class="tl-w">${esc(x.when)}</span><span class="tl-t">${esc(x.what)}</span></div>`).join("")}${tl.length > 5 ? `<div class="tl-more">+${tl.length - 5} more</div>` : ""}</div>`
-        : `<div class="tl-clear">Nothing due today.${next ? ` Next: <b>${esc(next.text)}</b> · ${esc(fmtDay(next.due))}` : ""}</div>`}</a>`;
+    const agenda = `<a class="lux today" href="#todo" style="--i:1"><div class="lux-h"><span>Today’s agenda</span><span class="chev">›</span></div>
+      ${tl.length ? `<div class="tl">${tl.slice(0, 4).map((x) => `<div class="tl-r" data-act="tl" data-id="${x.href}"><span class="tl-n" style="--c:${x.c}"></span><span class="tl-w">${esc(x.when)}</span><span class="tl-t">${esc(x.what)}</span></div>`).join("")}${tl.length > 4 ? `<div class="tl-more">+${tl.length - 4} more</div>` : ""}</div>`
+        : `<div class="tl-clear">Clear day.${next ? ` Next up: <b>${esc(next.text)}</b> · ${esc(fmtDay(next.due))}` : ""}</div>`}</a>`;
 
-    // ---- Sub-dials: one per section
-    const dial = (href, ic, label, val, i) => `<a class="dial" href="#${href}" style="--i:${i}"><span class="dial-o"><svg viewBox="0 0 64 64" class="dial-ticks">${Array.from({ length: 12 }, (_, j) => `<line x1="32" y1="3" x2="32" y2="${j % 3 ? 5 : 7}" transform="rotate(${j * 30} 32 32)"/>`).join("")}</svg>
-      <span class="dial-i">${svg(ic)}</span>${val !== "" && val !== "—" && val !== 0 ? `<span class="dial-b">${val}</span>` : ""}</span><span class="dial-l">${label}</span></a>`;
-    const docs = PW.key ? (PW.vault.docs || []) : null;
-    const nP = open.filter((t) => catOf(t) === "personal").length, nW = open.filter((t) => catOf(t) === "work").length;
-    const dials = `<div class="dials five">
-      ${dial("todo", "check", "To-Do", open.length, 2)}
-      ${dial("money", "wallet", "Money", money?.ready ? k(mv.cash) : "", 3)}
-      ${dial("pkgs", "box", "Tracking", active.length, 4)}
-      ${dial("keys", "lock", "Passwords", PW.key ? PW.vault.items.length : "", 5)}
-      ${dial("docs", "id", "Documents", docs ? docs.length : "", 6)}
-    </div>`;
-    const split = open.length ? `<div class="hsplit" style="--i:7"><a href="#todo" data-act="tl-cat" data-id="personal"><i>Personal</i><b>${nP}</b><small>open</small></a><a href="#todo" data-act="tl-cat" data-id="work"><i>Work</i><b>${nW}</b><small>open</small></a><a href="#pkgs"><i>Tracking</i><b>${active.length}</b><small>${ofd ? ofd + " out today" : "on the way"}</small></a></div>` : "";
+    // Money panel
+    let moneyP;
+    if (money?.ready) {
+      const mv = moneyView(), sh = mv.shown, sum = (f) => sh.filter(f).reduce((x, a) => x + (+a.balance || 0), 0);
+      const bank = sum((a) => a.type !== "credit" && !isVenmo(a)), ven = sum((a) => a.type !== "credit" && isVenmo(a)), owe = sum((a) => a.type === "credit");
+      const cash = bank + ven, net = cash - owe, tot = cash + Math.max(owe, 0) || 1;
+      const seen = new Set(), logos = sh.filter((a) => { const k = (a.institution || a.name || "").toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 4);
+      moneyP = `<a class="bx bx-money" href="#money" style="--i:2"><div class="bx-h"><span>Net position</span><span class="bx-logos">${logos.map((a) => bankLogo(a, "sm")).join("")}</span></div>
+        <div class="bx-big ${net < 0 ? "owe" : ""}"><span data-count="${Math.round(net)}" data-fmt="usd">${usd(net, false)}</span></div>
+        <div class="mbar"><i style="--w:${((bank / tot) * 100).toFixed(1)}%;--c:linear-gradient(90deg,#a87a1e,#f6dd8c)"></i><i style="--w:${((ven / tot) * 100).toFixed(1)}%;--c:#3d95ce"></i><i style="--w:${((Math.max(owe, 0) / tot) * 100).toFixed(1)}%;--c:#c4584a"></i></div>
+        <div class="bx-legend"><span><i style="background:#e2c060"></i>Bank ${usd(bank, false)}</span><span><i style="background:#3d95ce"></i>Venmo ${usd(ven, false)}</span><span><i style="background:#c4584a"></i>Cards ${usd(owe, false)}</span></div></a>`;
+    } else moneyP = `<a class="bx bx-money" href="#money" style="--i:2"><div class="bx-h"><span>Net position</span></div><div class="bx-big dim">${money ? "—" : "Loading…"}</div><div class="sub">${money ? esc(money.why || "") : ""}</div></a>`;
 
+    // To-Do ring: today's progress
+    const goal = doneToday + dueNow.length, pct = goal ? doneToday / goal : open.length ? 0 : 1, C = 2 * Math.PI * 34;
+    const todoP = `<a class="bx bx-todo" href="#todo" style="--i:3"><div class="bx-h"><span>To-Do</span></div>
+      <div class="ring"><svg viewBox="0 0 80 80"><defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6dd8c"/><stop offset="1" stop-color="#a87a1e"/></linearGradient></defs>
+        <circle cx="40" cy="40" r="34" class="ring-t"/><circle cx="40" cy="40" r="34" class="ring-a" style="--C:${C.toFixed(1)};--o:${(C * (1 - pct)).toFixed(1)}"/></svg>
+        <div class="ring-v"><b data-count="${open.length}">${open.length}</b><small>open</small></div></div>
+      <div class="bx-split"><span><b>${nP}</b> Personal</span><span><b>${nW}</b> Work</span></div>
+      ${dueNow.length ? `<div class="bx-note">${dueNow.length} due today${doneToday ? ` · ${doneToday} done` : ""}</div>` : doneToday ? `<div class="bx-note">${doneToday} done today</div>` : ""}</a>`;
+
+    // Tracking pipeline
+    const st = [["pre", "Label"], ["transit", "Ship"], ["tmrw", "Tmrw"], ["today", "Today"], ["del", "Done"]];
+    const nToday = (pk.today || []).length, nAct = ["pre", "transit", "tmrw", "today"].reduce((x, k) => x + (pk[k] || []).length, 0);
+    const trackP = `<a class="bx bx-track" href="#pkgs" style="--i:4"><div class="bx-h"><span>Tracking</span></div>
+      <div class="bx-mid"><b data-count="${nToday}">${nToday}</b><small>${nToday === 1 ? "arriving today" : "arriving today"}</small></div>
+      <div class="pipe">${st.map(([k, n]) => `<div class="pipe-s ${(pk[k] || []).length ? "on" : ""} ps-${k}"><i>${(pk[k] || []).length || ""}</i><small>${n}</small></div>`).join("")}</div>
+      <div class="bx-note">${nAct ? `${nAct} on the way` : "Nothing on the way"}</div></a>`;
+
+    // Vault: passwords + documents
+    const docs = PW.key ? PW.vault.docs || [] : null;
+    const soon = docs ? docs.filter((d) => d.expires).map((d) => [d, Math.round((new Date(d.expires + "T12:00:00") - new Date(today + "T12:00:00")) / 864e5)]).filter(([, n]) => n <= 60).sort((a, b) => a[1] - b[1])[0] : null;
+    const vaultP = `<div class="bx bx-vault" style="--i:5"><a href="#keys">${svg("lock")}<div><b>${PW.key ? PW.vault.items.length : "Locked"}</b><small>Passwords</small></div></a>
+      <a href="#docs">${svg("id")}<div><b>${docs ? docs.length : "Locked"}</b><small>${soon ? `${esc(soon[0].name || dt(soon[0].type)[1])} ${soon[1] < 0 ? "expired" : `expires in ${soon[1]}d`}` : "Documents"}</small></div></a></div>`;
+
+    const greet = hr < 5 ? "Up late" : hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
     return `<section class="hero">
         <div class="spot"></div>
         <div class="duo"><div class="combo">
@@ -310,8 +334,9 @@
           <figure class="us"><picture><source srcset="/us.webp?v=6" type="image/webp"><img src="/us.png?v=6" alt="Jeff and Lindsey" draggable="false"></picture></figure>
         </div></div>
       </section>
-      ${todayCard}${dials}${split}
-`;
+      <div class="greet"><h2>${greet}, Jeff</h2><span>${now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</span></div>
+      ${agenda}
+      <div class="bento">${moneyP}${todoP}${trackP}${vaultP}</div>`;
   }
 
   // ---------- To-Do: one list, two categories (Personal / Work). Each category has its own lists. ----------
@@ -394,33 +419,41 @@
     const c = p.statusCode, s = esc(p.status || (D.status.parcel ? "Waiting for first check" : "Tracking not set up"));
     return `<span class="pill ${c === 0 ? "good" : c === 4 || c === 3 ? "blue" : c === 6 || c === 7 ? "bad" : c === 2 ? "warn" : ""}">${s}</span>`;
   };
+  const CARB = { ups: ["UPS", "#5b3a1a", "#ffb500"], usps: ["USPS", "#1b3a6b", "#fff"], fedex: ["FedEx", "#3d1a73", "#ff8a1e"], dhl: ["DHL", "#ffcc00", "#d40511"], amazon: ["amzn", "#1a1a1a", "#ff9900"], intl: ["INTL", "#2a2a2a", "#ddd"] };
+  const pkgDay = (p) => p.expectedTs ? dkey(new Date(p.expectedTs)) : /^\d{4}-\d{2}-\d{2}/.test(p.expected || "") ? p.expected.slice(0, 10) : "";
+  function pkgBucket(p) {
+    const today = todayKey(), d = pkgDay(p), c = p.statusCode;
+    if (p.delivered || c === 0) return "del";
+    if (c === 4 || d === today) return "today";
+    if (d === dAdd(today, 1)) return "tmrw";
+    if (p.carrier !== "amazon" && (c === undefined || c === 5 || c === 8)) return "pre";
+    return "transit";
+  }
+  const PKG_SECS = [["today", "Arriving Today", "#8fb8ff"], ["tmrw", "Arriving Tomorrow", "#e2c060"], ["transit", "In Transit", "#c9b48a"], ["pre", "Not Shipped Yet", "#8a8370"], ["del", "Delivered", "#6fd58f"]];
   function pPkgs() {
-    const active = D.pkgs.filter((p) => !p.delivered && !p.archived).sort((a, b) => (a.statusCode === 4 ? -1 : 0) - (b.statusCode === 4 ? -1 : 0) || (b.createdAt || 0) - (a.createdAt || 0));
-    const old = D.pkgs.filter((p) => p.delivered || p.archived).sort((a, b) => (b.deliveredAt || b.createdAt || 0) - (a.deliveredAt || a.createdAt || 0));
-    const card = (p) => {
-      const open = ui.open[p.id];
-      return `<div class="card"><div class="row" data-act="pkg-open" data-id="${p.id}" style="cursor:pointer"><div class="grow">
-        <div style="font-weight:600">${esc(p.label || "Package")}</div>
-        <div class="sub">${CARRIER[p.carrier] || ""} · ${esc(p.tracking)}${p.from ? " · " + esc(p.from) : ""}</div>
-        <div style="margin-top:6px">${statusPill(p)}</div>
-        ${p.summary && p.summary !== p.status ? `<div class="note">${esc(p.summary)}</div>` : ""}
-        ${p.expected && !p.delivered ? `<div class="note">Expected ${esc(p.expected)}</div>` : ""}</div><span class="sub">${open ? "▾" : "▸"}</span></div>
-        ${open ? `<div style="margin-top:10px">${(p.events || []).map((e) => `<div class="ev">${esc(e.event)}<small>${esc([e.location, e.date].filter(Boolean).join(" · "))}</small></div>`).join("") || `<div class="note">No scans yet.</div>`}
-          <div class="note">${p.checkedAt ? "Checked " + ago(p.checkedAt) : ""}</div>
-          <div class="actions"><a class="btn ghost sm" href="${carrierLink(p)}" target="_blank" rel="noopener">Carrier site</a>
-          <button class="btn ghost sm" data-act="pkg-archive" data-id="${p.id}">${p.archived ? "Unarchive" : p.delivered ? "Hide" : "Archive"}</button><span class="sp"></span>
-          <button class="btn danger sm" data-act="pkg-del" data-id="${p.id}">Delete</button></div></div>` : ""}</div>`;
+    const live = D.pkgs.filter((p) => !p.archived), by = {};
+    for (const p of live) (by[pkgBucket(p)] ||= []).push(p);
+    const row = (p) => {
+      const open = ui.open[p.id], cb = CARB[p.carrier] || CARB.intl, d = pkgDay(p), bad = p.statusCode === 6 || p.statusCode === 7;
+      const right = p.delivered ? (p.deliveredSeen ? ago(p.deliveredSeen) : "Delivered") : p.statusCode === 4 ? "Out today" : d && d !== todayKey() ? fmtDay(d).replace(/^\w+, /, "") : p.carrier === "amazon" ? "Amazon app" : "";
+      return `<div class="pk ${open ? "open" : ""}"><div class="pk-r" data-act="pkg-open" data-id="${p.id}">
+        <span class="pk-c" style="background:${cb[1]};color:${cb[2]}">${cb[0]}</span>
+        <div class="pk-m"><div class="pk-t">${esc(p.label || p.from || "Package")}</div><div class="pk-s ${bad ? "bad" : ""}">${esc(p.error || (bad ? p.status + " · " : "") + (p.summary || p.status || (D.status.parcel ? "Waiting for first scan" : "Tracking not set up")))}</div></div>
+        ${right ? `<span class="pk-e">${esc(right)}</span>` : ""}</div>
+        ${open ? `<div class="pk-x"><div class="sub" style="margin-bottom:6px">${CARRIER[p.carrier] || ""} · ${esc(p.tracking)}${p.from ? " · " + esc(p.from) : ""}</div>
+          ${(p.events || []).slice(0, 8).map((e) => `<div class="ev">${esc(e.event)}<small>${esc([e.location, e.date].filter(Boolean).join(" · "))}</small></div>`).join("") || `<div class="note">No scans yet.</div>`}
+          <div class="actions"><a class="btn ghost sm" href="${carrierLink(p)}" target="_blank" rel="noopener">Carrier site</a><span class="sp"></span><button class="btn danger sm" data-act="pkg-del" data-id="${p.id}">Delete</button></div></div>` : ""}</div>`;
     };
-    const personal = `
-      <form class="card" data-form="pkg-add"><input name="tracking" placeholder="Tracking number" autocomplete="off" required>
-      <div class="row" style="margin-top:8px"><input name="label" placeholder="What is it? (e.g. Boots)" class="grow"><input name="from" placeholder="From (Amazon, Brownells…)" class="grow"></div>
-      <div class="row" style="margin-top:8px"><span class="sub grow" id="cg">Carrier is detected from the number</span><button class="btn">Track</button></div></form>
-      ${!D.status.parcel ? `<div class="card"><div class="sub">Tracking key isn’t set on this project yet — packages are saved but won’t update.</div></div>` : ""}
-      ${active.length ? active.map(card).join("") : `<div class="empty">Nothing on the way.</div>`}
-      ${old.length ? `<h3><button class="icon" data-act="pkg-showold" style="font-size:13px;color:var(--mute)">${ui.pkgShowOld ? "▾" : "▸"} Delivered &amp; archived (${old.length})</button></h3>${ui.pkgShowOld ? old.map(card).join("") : ""}` : ""}
-      <h3>Delivery alerts</h3><div class="card"><div class="row"><div class="grow"><div style="font-weight:600">Notifications on this device</div>
-      <div class="sub" id="pushst">${pushState()}</div></div><button class="btn sm" data-act="push-on">Turn on</button></div></div>`;
-    return top("Tracking", `<button class="btn ghost sm" data-act="pkg-check">Check now</button>`) + personal;
+    const secs = PKG_SECS.filter(([k]) => by[k]?.length).map(([k, n, c]) => `<div class="pk-h" style="--c:${c}"><i></i>${n}<b>${by[k].length}</b>${k === "del" ? "<small>clears after 24 hrs</small>" : ""}</div>
+      <div class="pk-l">${by[k].sort((a, b) => (pkgDay(a) || "9").localeCompare(pkgDay(b) || "9") || (b.createdAt || 0) - (a.createdAt || 0)).map(row).join("")}</div>`).join("");
+    const add = `<form class="pk-add" data-form="pkg-add"><input name="tracking" placeholder="Paste a tracking number" autocomplete="off" required><button class="btn">Track</button>
+      <div class="pk-add2" hidden><input name="label" placeholder="What is it?"><input name="from" placeholder="From"></div><div class="sub pk-cg" id="cg"></div></form>`;
+    const pushOff = typeof Notification === "undefined" || Notification.permission !== "granted";
+    return top("Tracking", `<button class="btn ghost sm" data-act="pkg-check">Check now</button>`) + add
+      + (!D.status.parcel ? `<div class="card"><div class="sub">Tracking key isn’t set on this project yet — packages are saved but won’t update.</div></div>` : "")
+      + (secs || `<div class="empty">Nothing on the way.</div>`)
+      + (pushOff ? `<div class="card" style="margin-top:14px"><div class="row"><div class="grow"><div style="font-weight:600">Delivery alerts</div><div class="sub" id="pushst">${pushState()}</div></div><button class="btn sm" data-act="push-on">Turn on</button></div></div>` : "")
+      + `<div class="sub" style="text-align:center;margin-top:14px">Updates every 10 minutes</div>`;
   }
   const guessCarrier = (t) => { t = String(t || "").replace(/\s+/g, "").toUpperCase(); return /^1Z/.test(t) ? "ups" : /^(\d{12}|\d{15}|\d{20})$/.test(t) ? "fedex" : /^\d{10,11}$|^JJD/.test(t) ? "dhl" : "usps"; };
   function pushState() {
@@ -443,23 +476,36 @@
   }
 
   // ---------- Money ----------
+  const BANKS = [[/venmo/i, "venmo.com", "#3d95ce"], [/members\s*1st|members first/i, "members1st.org", "#00467f"], [/capital\s*one/i, "capitalone.com", "#004977"]];
+  function bankLogo(a, size = "") {
+    const t = `${a.institution || ""} ${a.name || ""}`, m = BANKS.find(([r]) => r.test(t));
+    const ini = (a.institution || a.name || "?").replace(/[^A-Za-z0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+    return `<span class="bk ${size}" style="--bk:${m ? m[2] : "#3a3326"}">${m ? `<img src="/favicon/${m[1]}" alt="" onerror="this.remove()">` : ""}<em>${esc(ini)}</em></span>`;
+  }
+  const isVenmo = (a) => /venmo/i.test(`${a.institution || ""} ${a.name || ""}`);
   function pMoney() {
-    const head = top("Money", `<button class="btn ghost sm" data-act="money-refresh">${money?.syncing ? "Syncing…" : "Sync banks"}</button>`);
+    const head = top("Money", `<button class="btn ghost sm" data-act="money-refresh">${money?.syncing ? "Syncing…" : "Sync"}</button>`);
     if (!money || (money.syncing && !money.ready)) return head + `<div class="empty">${money?.syncing ? "Syncing with your banks…" : "Loading…"}</div>`;
     if (!money.ready) return head + `<div class="card"><div style="font-weight:600">Bank + Venmo</div><div class="sub">${esc(money.why)}. Balances and transactions will come straight from Blumenfeld Finance’s Plaid connections.</div></div>`;
     const mv = moneyView(), edit = ui.moneyEdit, accts = edit ? mv.all : mv.shown, nHid = mv.all.length - mv.shown.length;
-    const grp = (t) => accts.filter((a) => a.type === t);
+    const live = (l) => l.filter((a) => !hiddenAccts.has(a.id));
+    const sec = {
+      bank: accts.filter((a) => a.type !== "credit" && !isVenmo(a)),
+      venmo: accts.filter((a) => a.type !== "credit" && isVenmo(a)),
+      credit: accts.filter((a) => a.type === "credit"),
+    };
+    const tot = (k) => live(sec[k]).reduce((x, a) => x + (+a.balance || 0), 0);
     const acct = (a) => { const off = hiddenAccts.has(a.id);
-      return `<div class="item"${off ? ' style="opacity:.45"' : ""}><div class="grow"><div class="t">${esc(a.name)}</div><div class="sub">${esc(a.institution || "")}${a.mask ? " ··" + esc(a.mask) : ""}${off ? " · hidden" : ""}</div></div><div class="money" style="font-weight:600">${usd(a.balance)}</div>${edit ? `<button class="btn ${off ? "" : "ghost "}sm" data-act="acct-hide" data-id="${esc(a.id)}">${off ? "Show" : "Hide"}</button>` : ""}</div>`; };
-    const tx = mv.transactions.slice(0, 40);
-    const editBar = mv.all.length ? `<div class="row" style="margin-top:14px"><div class="sub grow">${edit ? "Tap Hide or Show for each account. Hidden accounts are left out of your totals." : nHid ? `${nHid} account${nHid === 1 ? "" : "s"} hidden` : ""}</div><button class="btn ${edit ? "" : "ghost "}sm" data-act="money-edit">${edit ? "Done" : "Show / hide accounts"}</button></div>` : "";
-    return head + `<div class="stats" style="margin-top:12px"><div class="stat"><div class="k">Cash</div><div class="v money">${usd(mv.cash)}</div></div>
-      <div class="stat"><div class="k">Credit owed</div><div class="v money">${usd(mv.credit)}</div></div></div>
-      ${money.lastSync ? `<div class="sub" style="margin-top:6px">Banks last synced ${ago(Date.parse(money.lastSync))} · syncs automatically every 2 hours</div>` : ""}
+      return `<div class="ac"${off ? ' style="opacity:.4"' : ""}>${bankLogo(a)}<div class="ac-m"><div class="ac-n">${esc(a.name)}</div>${a.mask ? `<div class="ac-k">••${esc(a.mask)}</div>` : ""}</div>
+        <div class="ac-v ${a.type === "credit" && +a.balance > 0 ? "owe" : ""}">${usd(a.balance)}</div>${edit ? `<button class="btn ${off ? "" : "ghost "}sm" data-act="acct-hide" data-id="${esc(a.id)}">${off ? "Show" : "Hide"}</button>` : ""}</div>`; };
+    const block = (k, n) => sec[k].length ? `<div class="mb"><div class="mb-h"><span>${n}</span><b class="${k === "credit" ? "owe" : ""}">${usd(tot(k))}</b></div>${sec[k].map(acct).join("")}</div>` : "";
+    const tx = mv.transactions.slice(0, ui.txAll ? 60 : 8);
+    return head + `<div class="mstrip"><div><i>Banking</i><b>${usd(tot("bank"), false)}</b></div><div><i>Venmo</i><b>${usd(tot("venmo"), false)}</b></div><div><i>Cards owed</i><b class="owe">${usd(tot("credit"), false)}</b></div></div>
       ${(money.syncErrors || []).length ? `<div class="card" style="margin-top:10px;border-color:rgba(255,122,107,.5)"><b style="color:#ff9585">Needs attention</b>${money.syncErrors.map((x) => `<div class="sub" style="margin-top:4px">${esc(x.bank)}: ${esc(x.error)}</div>`).join("")}<div class="sub" style="margin-top:6px">Open Blumenfeld Finance and reconnect that bank.</div></div>` : ""}
-      ${["depository", "credit", "other"].map((t) => grp(t).length ? `<h3>${{ depository: "Bank & Venmo", credit: "Credit cards", other: "Other" }[t]}</h3><div class="list">${grp(t).map(acct).join("")}</div>` : "").join("")}
-      ${editBar}
-      ${tx.length ? `<h3>Recent</h3><div class="list">${tx.map((x) => `<div class="item"><div class="grow"><div class="t">${esc(x.name)}</div><div class="sub">${esc(x.date)}${x.pending ? " · pending" : ""} · ${esc(x.account || "")}</div></div><div class="money" style="color:${x.amount < 0 ? "var(--good)" : "var(--text)"}">${x.amount < 0 ? "+" : "−"}${usd(Math.abs(x.amount))}</div></div>`).join("")}</div>` : ""}`;
+      ${block("bank", "Banking")}${block("venmo", "Venmo")}${block("credit", "Credit Cards")}
+      <div class="mfoot"><span>${money.lastSync ? `Synced ${ago(Date.parse(money.lastSync))}` : ""}${nHid && !edit ? ` · ${nHid} hidden` : ""}</span><button class="lnk" data-act="money-edit">${edit ? "Done" : "Show / hide"}</button></div>
+      ${tx.length ? `<div class="mb"><div class="mb-h"><span>Recent</span></div>${tx.map((x) => `<div class="tx"><div class="tx-m"><div class="tx-n">${esc(x.name)}</div><div class="tx-k">${esc(/^\d{4}-\d{2}-\d{2}$/.test(x.date) ? fmtDay(x.date).replace(/^\w+, /, "") : x.date || "")}${x.pending ? " · pending" : ""} · ${esc(x.account || "")}</div></div><div class="tx-v ${x.amount < 0 ? "in" : ""}">${x.amount < 0 ? "+" : "−"}${usd(Math.abs(x.amount))}</div></div>`).join("")}
+        ${mv.transactions.length > 8 ? `<button class="lnk mb-more" data-act="tx-all">${ui.txAll ? "Show less" : `Show all ${Math.min(60, mv.transactions.length)}`}</button>` : ""}</div>` : ""}`;
   }
 
   // Image helpers (used by Documents)
@@ -907,6 +953,7 @@
         case "wk-cat": WK.cat = id; WK.sec = ""; render(); break;
         case "tl-cat": WK.cat = id; WK.sec = ""; break;
         case "pkg-open": ui.open[id] = !ui.open[id]; render(); break;
+        case "tx-all": ui.txAll = !ui.txAll; render(); break;
         case "money-edit": ui.moneyEdit = !ui.moneyEdit; render(); break;
         case "acct-hide": hiddenAccts.has(id) ? hiddenAccts.delete(id) : hiddenAccts.add(id); saveHidden(); render(); break;
         case "money-refresh": { if (money?.syncing) break; money = { ...(money || {}), syncing: true }; render();
@@ -915,11 +962,9 @@
           el.disabled = true; el.textContent = "Checking…";
           const r = await api("pkgs/check", { method: "POST" });
           if (r.pkgs) D.pkgs = r.pkgs;
-          render(); toast(!r.ready ? "Tracking key isn’t set yet" : r.limited ? "Parcel is busy — try again in a bit" : `Checked ${r.updated} package${r.updated === 1 ? "" : "s"}`);
+          render(); toast(!r.ready ? "Tracking key isn’t set yet" : r.limited ? "Parcel is busy — try again in a bit" : r.cached ? `Up to date · checked ${ago(r.lastRead)}` : `Checked ${r.updated} package${r.updated === 1 ? "" : "s"}`);
           break;
         }
-        case "pkg-showold": ui.pkgShowOld = !ui.pkgShowOld; render(); break;
-        case "pkg-archive": { const p = find("pkgs"); await save("pkgs", { ...p, archived: !p.archived }); break; }
         case "pkg-del": if (confirmDel()) await remove("pkgs", id); break;
         case "push-on": pushOn(); break;
         case "more": e.preventDefault(); moreSheet(); break;
@@ -969,8 +1014,9 @@
   document.addEventListener("input", (e) => {
     if (e.target.name === "tracking" && e.target.closest('[data-form="pkg-add"]')) {
       const t = e.target.value.replace(/\s+/g, "").toUpperCase(), cg = document.getElementById("cg");
-      const c = /^TBA\d+$/.test(t) ? "Amazon (track in the Amazon app)" : /^1Z/.test(t) ? "UPS" : /^(420\d{5}(\d{4})?)?9\d{19,25}$|^[A-Z]{2}\d{9}US$/.test(t) ? "USPS" : /^(\d{12}|\d{15}|\d{20})$/.test(t) ? "FedEx" : /^\d{10,11}$|^JJD/.test(t) ? "DHL" : t ? "USPS (best guess)" : "Carrier is detected from the number";
-      if (cg) cg.textContent = c;
+      const c = /^TBA\d+$/.test(t) ? "Amazon (track in the Amazon app)" : /^1Z/.test(t) ? "UPS" : /^(420\d{5}(\d{4})?)?9\d{19,25}$|^[A-Z]{2}\d{9}US$/.test(t) ? "USPS" : /^(\d{12}|\d{15}|\d{20})$/.test(t) ? "FedEx" : /^\d{10,11}$|^JJD/.test(t) ? "DHL" : "USPS (best guess)";
+      if (cg) cg.textContent = t ? c : "";
+      const more = e.target.form.querySelector(".pk-add2"); if (more) more.hidden = !t;
     }
   });
 
