@@ -408,11 +408,11 @@
   }
 
   // ---------- Tracking: packages on the way ----------
-  const CARRIER = { usps: "USPS", ups: "UPS", fedex: "FedEx", dhl: "DHL", china: "China Post", aliex: "Cainiao / AliExpress", yanwen: "Yanwen", yun: "YunExpress", px: "4PX", ont: "OnTrac", uniuni: "UniUni", amazon: "Amazon", intl: "Intl post" };
-  const CARRIER_PICK = ["usps", "ups", "fedex", "dhl", "china", "aliex", "yanwen", "yun", "px", "ont", "uniuni", "amazon"];
+  const CARRIER = { usps: "USPS", ups: "UPS", fedex: "FedEx", dhl: "DHL", china: "China Post", aliex: "Cainiao / AliExpress", yanwen: "Yanwen", yun: "YunExpress", px: "4PX", ont: "OnTrac", uniuni: "UniUni", gofo: "GOFO Express", amazon: "Amazon", intl: "Intl post" };
+  const CARRIER_PICK = ["usps", "ups", "fedex", "dhl", "china", "aliex", "yanwen", "yun", "px", "ont", "uniuni", "gofo", "amazon"];
   const carrierLink = (p) => {
     const n = encodeURIComponent(p.tracking);
-    return { usps: `https://tools.usps.com/go/TrackConfirmAction?tLabels=${n}`, ups: `https://www.ups.com/track?tracknum=${n}`, fedex: `https://www.fedex.com/fedextrack/?trknbr=${n}`, dhl: `https://www.dhl.com/us-en/home/tracking/tracking-express.html?tracking-id=${n}`, intl: `https://t.17track.net/en#nums=${n}`, china: `https://t.17track.net/en#nums=${n}`, aliex: `https://global.cainiao.com/newDetail.htm?mailNoList=${n}`, yanwen: `https://t.17track.net/en#nums=${n}`, yun: `https://www.yuntrack.com/parcelTracking?id=${n}`, px: `https://t.17track.net/en#nums=${n}`, ont: `https://www.ontrac.com/tracking/?number=${n}`, uniuni: `https://www.uniuni.com/tracking/#tracking-detail?no=${n}`, amazon: "https://www.amazon.com/gp/your-account/order-history" }[p.carrier];
+    return { usps: `https://tools.usps.com/go/TrackConfirmAction?tLabels=${n}`, ups: `https://www.ups.com/track?tracknum=${n}`, fedex: `https://www.fedex.com/fedextrack/?trknbr=${n}`, dhl: `https://www.dhl.com/us-en/home/tracking/tracking-express.html?tracking-id=${n}`, intl: `https://t.17track.net/en#nums=${n}`, china: `https://t.17track.net/en#nums=${n}`, aliex: `https://global.cainiao.com/newDetail.htm?mailNoList=${n}`, yanwen: `https://t.17track.net/en#nums=${n}`, yun: `https://www.yuntrack.com/parcelTracking?id=${n}`, px: `https://t.17track.net/en#nums=${n}`, ont: `https://www.ontrac.com/tracking/?number=${n}`, gofo: `https://t.17track.net/en#nums=${n}`, uniuni: `https://www.uniuni.com/tracking/#tracking-detail?no=${n}`, amazon: "https://www.amazon.com/gp/your-account/order-history" }[p.carrier];
   };
   const statusPill = (p) => {
     if (p.carrier === "amazon") return '<span class="pill">Track in Amazon</span>';
@@ -420,7 +420,7 @@
     const c = p.statusCode, s = esc(p.status || (D.status.parcel ? "Waiting for first check" : "Tracking not set up"));
     return `<span class="pill ${c === 0 ? "good" : c === 4 || c === 3 ? "blue" : c === 6 || c === 7 ? "bad" : c === 2 ? "warn" : ""}">${s}</span>`;
   };
-  const CARB = { ups: ["UPS", "#5b3a1a", "#ffb500"], usps: ["USPS", "#1b3a6b", "#fff"], fedex: ["FedEx", "#3d1a73", "#ff8a1e"], dhl: ["DHL", "#ffcc00", "#d40511"], amazon: ["amzn", "#1a1a1a", "#ff9900"], intl: ["INTL", "#2a2a2a", "#ddd"], china: ["CHINA", "#0a6b3a", "#ffe26a"], aliex: ["CAIN", "#ff5a00", "#fff"], yanwen: ["YW", "#c8102e", "#fff"], yun: ["YUN", "#0050a0", "#fff"], px: ["4PX", "#1d2c6b", "#fff"], ont: ["ONT", "#003d79", "#ffc72c"], uniuni: ["UNI", "#6b2bd9", "#fff"] };
+  const CARB = { ups: ["UPS", "#5b3a1a", "#ffb500"], usps: ["USPS", "#1b3a6b", "#fff"], fedex: ["FedEx", "#3d1a73", "#ff8a1e"], dhl: ["DHL", "#ffcc00", "#d40511"], amazon: ["amzn", "#1a1a1a", "#ff9900"], intl: ["INTL", "#2a2a2a", "#ddd"], china: ["CHINA", "#0a6b3a", "#ffe26a"], aliex: ["CAIN", "#ff5a00", "#fff"], yanwen: ["YW", "#c8102e", "#fff"], yun: ["YUN", "#0050a0", "#fff"], px: ["4PX", "#1d2c6b", "#fff"], ont: ["ONT", "#003d79", "#ffc72c"], uniuni: ["UNI", "#6b2bd9", "#fff"], gofo: ["GOFO", "#111", "#f5c400"] };
   const pkgDay = (p) => p.expectedTs ? dkey(new Date(p.expectedTs)) : /^\d{4}-\d{2}-\d{2}/.test(p.expected || "") ? p.expected.slice(0, 10) : "";
   function pkgBucket(p) {
     const today = todayKey(), d = pkgDay(p), c = p.statusCode;
@@ -458,7 +458,7 @@
       + `<div class="sub" style="text-align:center;margin-top:14px">Updates every 10 minutes</div>`;
   }
   const guessCarrier = (t) => { t = String(t || "").replace(/\s+/g, "").toUpperCase();
-    return /^TBA\d+$/.test(t) ? "amazon" : /^1Z[0-9A-Z]{16}$/.test(t) ? "ups" : /^[A-Z]{2}\d{9}CN$/.test(t) ? "china" : /^[A-Z]{2}\d{9}YP$/.test(t) ? "yanwen" : /^YT\d{16}$/.test(t) ? "yun"
+    return /^TBA\d+$/.test(t) ? "amazon" : /^GF[A-Z]{0,3}\d{8,}$/.test(t) ? "gofo" : /^1Z[0-9A-Z]{16}$/.test(t) ? "ups" : /^[A-Z]{2}\d{9}CN$/.test(t) ? "china" : /^[A-Z]{2}\d{9}YP$/.test(t) ? "yanwen" : /^YT\d{16}$/.test(t) ? "yun"
       : /^(LP\d{12,16}|CAINIAO\w+|CNUS\w+)$/.test(t) ? "aliex" : /^4PX\w+$/.test(t) ? "px" : /^UUS\w+$/.test(t) ? "uniuni" : /^[A-Z]{2}\d{11}$/.test(t) ? "china"
       : /^(420\d{5}(\d{4})?)?9\d{19,25}$|^[A-Z]{2}\d{9}US$/.test(t) ? "usps" : /^(\d{12}|\d{15}|\d{20})$/.test(t) ? "fedex" : /^\d{10,11}$|^JJD/.test(t) ? "dhl" : /^[A-Z]{2}\d{9}[A-Z]{2}$/.test(t) ? "intl" : "usps"; };
   function pushState() {

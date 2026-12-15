@@ -15,6 +15,7 @@ export const clean = (t) => String(t || "").replace(/\s+/g, "").toUpperCase();
 export function guessCarrier(t) {
   t = clean(t);
   if (/^TBA\d+$/.test(t)) return "amazon";
+  if (/^GF[A-Z]{0,3}\d{8,}$/.test(t)) return "gofo";
   if (/^1Z[0-9A-Z]{16}$/.test(t)) return "ups";
   if (/^[A-Z]{2}\d{9}CN$/.test(t)) return "china";
   if (/^[A-Z]{2}\d{9}YP$/.test(t)) return "yanwen";
@@ -30,7 +31,7 @@ export function guessCarrier(t) {
   return "usps";
 }
 // Life carrier → Parcel carrier code
-export const CODE = { usps: "usps", ups: "ups", fedex: "fedex", dhl: "dhl", china: "china", aliex: "aliex", yanwen: "yanwen", px: "px", yun: "yun", ont: "ont", uniuni: "uniuni", intl: "usps" };
+export const CODE = { usps: "usps", ups: "ups", fedex: "fedex", dhl: "dhl", china: "china", aliex: "aliex", yanwen: "yanwen", px: "px", yun: "yun", ont: "ont", uniuni: "uniuni", gofo: "gofous", intl: "usps" };
 const sameNum = (a, b) => a === b || (a.length > 20 && b.length > 20 && (a.endsWith(b) || b.endsWith(a)));
 export const STATUS = { 0: "Delivered", 1: "No recent updates", 2: "In transit", 3: "Ready for pickup", 4: "Out for delivery", 5: "Not found yet", 6: "Delivery attempt failed", 7: "Needs attention", 8: "Label created" };
 
