@@ -3,7 +3,7 @@ import { store, COLS, env, json, clip, num, newId, readPrefix, makeToken, signed
 import { pushReady, hashOf, sendPush } from "../lib/push.mjs";
 import { moneyData } from "../lib/feeds.mjs";
 import { passwords } from "../lib/passwords.mjs";
-import { parcelReady, checkPackages, guessCarrier, clean, sweepDelivered } from "../lib/parcel.mjs";
+import { parcelReady, checkPackages, guessCarrier, clean, sweepDelivered, CODE } from "../lib/parcel.mjs";
 
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
@@ -13,8 +13,9 @@ const CLEAN = {
   wsec: (b, old = {}) => ({ name: clip(b.name, 40) || "List", cat: b.cat === "personal" ? "personal" : "work", order: Number.isFinite(+b.order) ? +b.order : old.order || Date.now() }),
   pkgs: (b, old = {}) => {
     const tracking = clean(b.tracking).slice(0, 40);
-    const carrier = ["usps", "ups", "fedex", "dhl", "intl", "amazon"].includes(b.carrier) ? b.carrier : guessCarrier(tracking);
-    const keep = tracking === clean(old.tracking) ? old : {};
+    const carrier = b.carrier === "amazon" || CODE[b.carrier] ? b.carrier : guessCarrier(tracking);
+    // A new number or a carrier change starts tracking over (re-added to Parcel under the right carrier).
+    const keep = tracking === clean(old.tracking) && carrier === old.carrier ? old : old.createdAt ? { createdAt: old.createdAt } : {};
     return { ...keep, tracking, carrier, label: clip(b.label, 120), from: clip(b.from, 120), archived: !!b.archived, ...(keep.createdAt ? {} : { createdAt: Date.now() }) };
   },
 };
@@ -61,6 +62,14 @@ export default async (req) => {
     if (parts[0] === "all" && m === "GET") {
       await migrate(s);
       await sweepDelivered(s).catch(() => {});
+      if (!(await s.get("meta/carrier-v2", { type: "json" }))) {
+        // One-time: re-sort packages that were guessed as USPS but are really China Post / Cainiao / Yanwen etc.
+        for (const p of await readPrefix(s, "pkgs/")) {
+          const g = guessCarrier(p.tracking);
+          if (!p.delivered && p.carrier === "usps" && g !== "usps" && g !== "intl" && CODE[g]) { const { id, ...d } = p; await s.setJSON("pkgs/" + id, CLEAN.pkgs({ ...d, carrier: g }, d)); }
+        }
+        await s.setJSON("meta/carrier-v2", { at: Date.now() });
+      }
       const out = {};
       for (const c of COLS) out[c] = await readPrefix(s, c + "/");
       out.status = { parcel: parcelReady(), push: pushReady(), finance: !!env("FINANCE_PIN") };

@@ -408,10 +408,11 @@
   }
 
   // ---------- Tracking: packages on the way ----------
-  const CARRIER = { usps: "USPS", ups: "UPS", fedex: "FedEx", dhl: "DHL", intl: "Intl post", amazon: "Amazon" };
+  const CARRIER = { usps: "USPS", ups: "UPS", fedex: "FedEx", dhl: "DHL", china: "China Post", aliex: "Cainiao / AliExpress", yanwen: "Yanwen", yun: "YunExpress", px: "4PX", ont: "OnTrac", uniuni: "UniUni", amazon: "Amazon", intl: "Intl post" };
+  const CARRIER_PICK = ["usps", "ups", "fedex", "dhl", "china", "aliex", "yanwen", "yun", "px", "ont", "uniuni", "amazon"];
   const carrierLink = (p) => {
     const n = encodeURIComponent(p.tracking);
-    return { usps: `https://tools.usps.com/go/TrackConfirmAction?tLabels=${n}`, ups: `https://www.ups.com/track?tracknum=${n}`, fedex: `https://www.fedex.com/fedextrack/?trknbr=${n}`, dhl: `https://www.dhl.com/us-en/home/tracking/tracking-express.html?tracking-id=${n}`, intl: `https://tools.usps.com/go/TrackConfirmAction?tLabels=${n}`, amazon: "https://www.amazon.com/gp/your-account/order-history" }[p.carrier];
+    return { usps: `https://tools.usps.com/go/TrackConfirmAction?tLabels=${n}`, ups: `https://www.ups.com/track?tracknum=${n}`, fedex: `https://www.fedex.com/fedextrack/?trknbr=${n}`, dhl: `https://www.dhl.com/us-en/home/tracking/tracking-express.html?tracking-id=${n}`, intl: `https://t.17track.net/en#nums=${n}`, china: `https://t.17track.net/en#nums=${n}`, aliex: `https://global.cainiao.com/newDetail.htm?mailNoList=${n}`, yanwen: `https://t.17track.net/en#nums=${n}`, yun: `https://www.yuntrack.com/parcelTracking?id=${n}`, px: `https://t.17track.net/en#nums=${n}`, ont: `https://www.ontrac.com/tracking/?number=${n}`, uniuni: `https://www.uniuni.com/tracking/#tracking-detail?no=${n}`, amazon: "https://www.amazon.com/gp/your-account/order-history" }[p.carrier];
   };
   const statusPill = (p) => {
     if (p.carrier === "amazon") return '<span class="pill">Track in Amazon</span>';
@@ -419,7 +420,7 @@
     const c = p.statusCode, s = esc(p.status || (D.status.parcel ? "Waiting for first check" : "Tracking not set up"));
     return `<span class="pill ${c === 0 ? "good" : c === 4 || c === 3 ? "blue" : c === 6 || c === 7 ? "bad" : c === 2 ? "warn" : ""}">${s}</span>`;
   };
-  const CARB = { ups: ["UPS", "#5b3a1a", "#ffb500"], usps: ["USPS", "#1b3a6b", "#fff"], fedex: ["FedEx", "#3d1a73", "#ff8a1e"], dhl: ["DHL", "#ffcc00", "#d40511"], amazon: ["amzn", "#1a1a1a", "#ff9900"], intl: ["INTL", "#2a2a2a", "#ddd"] };
+  const CARB = { ups: ["UPS", "#5b3a1a", "#ffb500"], usps: ["USPS", "#1b3a6b", "#fff"], fedex: ["FedEx", "#3d1a73", "#ff8a1e"], dhl: ["DHL", "#ffcc00", "#d40511"], amazon: ["amzn", "#1a1a1a", "#ff9900"], intl: ["INTL", "#2a2a2a", "#ddd"], china: ["CHINA", "#0a6b3a", "#ffe26a"], aliex: ["CAIN", "#ff5a00", "#fff"], yanwen: ["YW", "#c8102e", "#fff"], yun: ["YUN", "#0050a0", "#fff"], px: ["4PX", "#1d2c6b", "#fff"], ont: ["ONT", "#003d79", "#ffc72c"], uniuni: ["UNI", "#6b2bd9", "#fff"] };
   const pkgDay = (p) => p.expectedTs ? dkey(new Date(p.expectedTs)) : /^\d{4}-\d{2}-\d{2}/.test(p.expected || "") ? p.expected.slice(0, 10) : "";
   function pkgBucket(p) {
     const today = todayKey(), d = pkgDay(p), c = p.statusCode;
@@ -442,12 +443,13 @@
         ${right ? `<span class="pk-e">${esc(right)}</span>` : ""}</div>
         ${open ? `<div class="pk-x"><div class="sub" style="margin-bottom:6px">${CARRIER[p.carrier] || ""} · ${esc(p.tracking)}${p.from ? " · " + esc(p.from) : ""}</div>
           ${(p.events || []).slice(0, 8).map((e) => `<div class="ev">${esc(e.event)}<small>${esc([e.location, e.date].filter(Boolean).join(" · "))}</small></div>`).join("") || `<div class="note">No scans yet.</div>`}
+          <div class="pk-cr"><span class="sub">Wrong carrier? Change it:</span><select data-pkcar="${p.id}">${CARRIER_PICK.concat(CARRIER_PICK.includes(p.carrier) ? [] : [p.carrier]).map((k) => `<option value="${k}" ${p.carrier === k ? "selected" : ""}>${CARRIER[k] || k}</option>`).join("")}</select></div>
           <div class="actions"><a class="btn ghost sm" href="${carrierLink(p)}" target="_blank" rel="noopener">Carrier site</a><span class="sp"></span><button class="btn danger sm" data-act="pkg-del" data-id="${p.id}">Delete</button></div></div>` : ""}</div>`;
     };
     const secs = PKG_SECS.filter(([k]) => by[k]?.length).map(([k, n, c]) => `<div class="pk-h" style="--c:${c}"><i></i>${n}<b>${by[k].length}</b>${k === "del" ? "<small>clears after 24 hrs</small>" : ""}</div>
       <div class="pk-l">${by[k].sort((a, b) => (pkgDay(a) || "9").localeCompare(pkgDay(b) || "9") || (b.createdAt || 0) - (a.createdAt || 0)).map(row).join("")}</div>`).join("");
     const add = `<form class="pk-add" data-form="pkg-add"><input name="tracking" placeholder="Paste a tracking number" autocomplete="off" required><button class="btn">Track</button>
-      <div class="pk-add2" hidden><input name="label" placeholder="What is it?"><input name="from" placeholder="From"></div><div class="sub pk-cg" id="cg"></div></form>`;
+      <div class="pk-add2" hidden><input name="label" placeholder="What is it?"><input name="from" placeholder="From"><select name="carrier" class="pk-car"><option value="">Auto</option>${CARRIER_PICK.map((k) => `<option value="${k}">${CARRIER[k]}</option>`).join("")}</select></div><div class="sub pk-cg" id="cg"></div></form>`;
     const pushOff = typeof Notification === "undefined" || Notification.permission !== "granted";
     return top("Tracking", `<button class="btn ghost sm" data-act="pkg-check">Check now</button>`) + add
       + (!D.status.parcel ? `<div class="card"><div class="sub">Tracking key isn’t set on this project yet — packages are saved but won’t update.</div></div>` : "")
@@ -455,7 +457,10 @@
       + (pushOff ? `<div class="card" style="margin-top:14px"><div class="row"><div class="grow"><div style="font-weight:600">Delivery alerts</div><div class="sub" id="pushst">${pushState()}</div></div><button class="btn sm" data-act="push-on">Turn on</button></div></div>` : "")
       + `<div class="sub" style="text-align:center;margin-top:14px">Updates every 10 minutes</div>`;
   }
-  const guessCarrier = (t) => { t = String(t || "").replace(/\s+/g, "").toUpperCase(); return /^1Z/.test(t) ? "ups" : /^(\d{12}|\d{15}|\d{20})$/.test(t) ? "fedex" : /^\d{10,11}$|^JJD/.test(t) ? "dhl" : "usps"; };
+  const guessCarrier = (t) => { t = String(t || "").replace(/\s+/g, "").toUpperCase();
+    return /^TBA\d+$/.test(t) ? "amazon" : /^1Z[0-9A-Z]{16}$/.test(t) ? "ups" : /^[A-Z]{2}\d{9}CN$/.test(t) ? "china" : /^[A-Z]{2}\d{9}YP$/.test(t) ? "yanwen" : /^YT\d{16}$/.test(t) ? "yun"
+      : /^(LP\d{12,16}|CAINIAO\w+|CNUS\w+)$/.test(t) ? "aliex" : /^4PX\w+$/.test(t) ? "px" : /^UUS\w+$/.test(t) ? "uniuni" : /^[A-Z]{2}\d{11}$/.test(t) ? "china"
+      : /^(420\d{5}(\d{4})?)?9\d{19,25}$|^[A-Z]{2}\d{9}US$/.test(t) ? "usps" : /^(\d{12}|\d{15}|\d{20})$/.test(t) ? "fedex" : /^\d{10,11}$|^JJD/.test(t) ? "dhl" : /^[A-Z]{2}\d{9}[A-Z]{2}$/.test(t) ? "intl" : "usps"; };
   function pushState() {
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) return /iPhone|iPad/.test(navigator.userAgent) ? "On iPhone: Share → Add to Home Screen, then open Life from that icon." : "This browser can’t do notifications.";
     if (!D.status.push) return "Push keys aren’t set on the project yet.";
@@ -908,6 +913,11 @@
     }
     closeSheet(); render(); toast("Saved");
   }
+  document.addEventListener("change", async (e) => {
+    const id = e.target.dataset.pkcar; if (!id) return;
+    const p = D.pkgs.find((x) => x.id === id); if (!p) return;
+    try { await save("pkgs", { ...p, carrier: e.target.value }); toast(`Switched to ${CARRIER[e.target.value]} · rechecking`); api("pkgs/check", { method: "POST" }).then((r) => { if (r.pkgs) { D.pkgs = r.pkgs; render(); } }).catch(() => {}); } catch (x) { toast(x.message); }
+  });
   document.addEventListener("change", (e) => { if (e.target.matches("input[data-docscan]")) { const l = [...e.target.files]; e.target.value = ""; if (l.length) docScan(l); } });
   document.addEventListener("change", async (e) => {
     if (!e.target.matches("input[data-docupload]")) return;
@@ -1014,7 +1024,7 @@
   document.addEventListener("input", (e) => {
     if (e.target.name === "tracking" && e.target.closest('[data-form="pkg-add"]')) {
       const t = e.target.value.replace(/\s+/g, "").toUpperCase(), cg = document.getElementById("cg");
-      const c = /^TBA\d+$/.test(t) ? "Amazon (track in the Amazon app)" : /^1Z/.test(t) ? "UPS" : /^(420\d{5}(\d{4})?)?9\d{19,25}$|^[A-Z]{2}\d{9}US$/.test(t) ? "USPS" : /^(\d{12}|\d{15}|\d{20})$/.test(t) ? "FedEx" : /^\d{10,11}$|^JJD/.test(t) ? "DHL" : "USPS (best guess)";
+      const g = guessCarrier(t), sel = e.target.form.querySelector("[name=carrier]"), c = sel && sel.value ? CARRIER[sel.value] : `Looks like ${CARRIER[g]}${g === "amazon" ? " (track in the Amazon app)" : ""} — change it if that’s wrong`;
       if (cg) cg.textContent = t ? c : "";
       const more = e.target.form.querySelector(".pk-add2"); if (more) more.hidden = !t;
     }
@@ -1032,7 +1042,7 @@
         case "wk-save": { const fd = new FormData(f), t = f.dataset.id ? D.work.find((x) => x.id === f.dataset.id) : {}; const remind = !!v.remind && !!v.due; await save("work", { ...t, text: v.text, cat: v.cat, section: v.section === "__new" ? "" : v.section, due: v.due, time: v.time, priority: v.priority, remind, rems: fd.getAll("rem").map(Number).length ? fd.getAll("rem").map(Number) : [0], notes: v.notes }); closeSheet();
           if (remind && typeof Notification !== "undefined" && Notification.permission !== "granted") toast("Turn on push notifications at the top of To-Do"); else if (remind) toast("Reminder set"); break; }
         case "wsec-add": await save("wsec", { name: v.name.trim(), cat: WK.cat, order: Date.now() }); wkSecsSheet(); break;
-        case "pkg-add": await save("pkgs", { tracking: v.tracking, label: v.label, from: v.from }); toast("Tracking"); break;
+        case "pkg-add": await save("pkgs", { tracking: v.tracking, label: v.label, from: v.from, carrier: v.carrier || "" }); toast(`Tracking with ${CARRIER[D.pkgs[D.pkgs.length - 1]?.carrier] || "carrier"}`); break;
       }
     } catch (x) { if (x.message !== "signin") toast(x.message); }
     finally { if (btn) btn.disabled = false; }

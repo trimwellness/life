@@ -11,17 +11,26 @@ const LIFE_ADDS_PER_DAY = 8;
 export const parcelReady = () => !!env("PARCEL_API_KEY");
 
 export const clean = (t) => String(t || "").replace(/\s+/g, "").toUpperCase();
+// Carrier from the number's format. Jeff can always override it in the app.
 export function guessCarrier(t) {
   t = clean(t);
   if (/^TBA\d+$/.test(t)) return "amazon";
   if (/^1Z[0-9A-Z]{16}$/.test(t)) return "ups";
+  if (/^[A-Z]{2}\d{9}CN$/.test(t)) return "china";
+  if (/^[A-Z]{2}\d{9}YP$/.test(t)) return "yanwen";
+  if (/^YT\d{16}$/.test(t)) return "yun";
+  if (/^(LP\d{12,16}|CAINIAO\w+|CNUS\w+)$/.test(t)) return "aliex";
+  if (/^4PX\w+$/.test(t)) return "px";
+  if (/^UUS\w+$/.test(t)) return "uniuni";
+  if (/^[A-Z]{2}\d{11}$/.test(t)) return "china";
   if (/^(420\d{5}(\d{4})?)?9\d{19,25}$|^[A-Z]{2}\d{9}US$/.test(t)) return "usps";
   if (/^(\d{12}|\d{15}|\d{20})$/.test(t)) return "fedex";
   if (/^\d{10,11}$|^JJD\d+$/.test(t)) return "dhl";
   if (/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(t)) return "intl";
   return "usps";
 }
-const CODE = { usps: "usps", ups: "ups", fedex: "fedex", dhl: "dhl", intl: "usps" };
+// Life carrier → Parcel carrier code
+export const CODE = { usps: "usps", ups: "ups", fedex: "fedex", dhl: "dhl", china: "china", aliex: "aliex", yanwen: "yanwen", px: "px", yun: "yun", ont: "ont", uniuni: "uniuni", intl: "usps" };
 const sameNum = (a, b) => a === b || (a.length > 20 && b.length > 20 && (a.endsWith(b) || b.endsWith(a)));
 export const STATUS = { 0: "Delivered", 1: "No recent updates", 2: "In transit", 3: "Ready for pickup", 4: "Out for delivery", 5: "Not found yet", 6: "Delivery attempt failed", 7: "Needs attention", 8: "Label created" };
 
