@@ -2,6 +2,7 @@
 import { store, COLS, env, json, clip, num, newId, readPrefix, makeToken, signedIn, same } from "../lib/common.mjs";
 import { pushReady, hashOf, sendPush } from "../lib/push.mjs";
 import { moneyData } from "../lib/feeds.mjs";
+import { widgetFeed } from "../lib/widget.mjs";
 import { passwords } from "../lib/passwords.mjs";
 import { parcelReady, checkPackages, guessCarrier, clean, sweepDelivered, CODE } from "../lib/parcel.mjs";
 
@@ -56,6 +57,15 @@ export default async (req) => {
   const m = req.method;
 
   if (parts[0] === "login" && m === "POST") return login(req, s);
+  // The home-screen widget can't hold a login, so it gets its own feed: tasks and packages only, plus ticking a task done.
+  if (parts[0] === "widget" && m === "GET" && !parts[1]) return json(await widgetFeed(s));
+  if (parts[0] === "widget" && parts[1] === "done" && m === "POST") {
+    if (!ID_RE.test(parts[2] || "")) return json({ error: "Not found" }, 404);
+    const t = await s.get("work/" + parts[2], { type: "json" });
+    if (!t) return json({ error: "Not found" }, 404);
+    await s.setJSON("work/" + parts[2], { ...t, done: true, doneAt: Date.now() });
+    return json(await widgetFeed(s));
+  }
   if (!(await signedIn(req))) return json({ error: "signin" }, 401);
 
   try {
